@@ -337,7 +337,10 @@ storage. It checks each gauge's clock against the radar over it, or against the 
 for a logger on local time or stamping the step's end. It ends by writing
 `calibration_inputs.yml`: name its output folder in a site's `site.yml` (`rain_comparison:`)
 and `calibrate_site.R` takes the recommended rain, its rain error and the warnings from there.
-It needs pdmS7 0.55.0 or later, and sf; reach.rate to check the flow record from stage.
+It tests h19_season's monthly radar factors on years they were not fitted to. Its
+`summary.md` is the short form of `report.html`, drawn from the same blocks, and
+`rain_settings_used.yml` records the settings as used. It needs pdmS7 0.57.0 or later, and sf;
+reach.rate to check the flow record from stage.
 
 `jobs/single_site/check_h19.R`, a copy of pdmS7's `inst/scripts/check_h19.R`, looks at H19 on
 its own: the files' layouts, the rain at a point and over a polygon (a shapefile or a CSV)
