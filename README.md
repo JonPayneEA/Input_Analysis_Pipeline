@@ -295,7 +295,7 @@ the config as the Python jobs do, checks the packages, runs the script and shows
 and its tests live in pdmS7. It runs in RStudio on a desktop, not on a cluster: it stops after
 the data checks and waits for the trainee to read them.
 
-It needs pdmS7 0.55.0 or later. Set up a folder for the site, or a practice one with made-up
+It needs pdmS7 0.58.0 or later. Set up a folder for the site, or a practice one with made-up
 data that is ready to run, then run the starter from this repository:
 
 ```r
@@ -308,9 +308,12 @@ source("jobs/single_site/calibrate_site.R")
 
 The first run checks the data and stops; set `settings$stop_after_checks <- FALSE` and run it
 again to calibrate. `summary.md` and `how_to_read_the_plots.md` in the output folder explain
-the results. pdmS7's README describes every step. Restricted data (H19, FEH SAAR, MOSES) stay
-off unrestricted volumes and out of this repository, as everywhere here: keep site folders
-outside the Git folder.
+the results. Calibration leaves out flow known to be wrong (`mask_periods`, `mask_quality`,
+and the rain comparison's missed events and off-curve flow), never a flow for being high; with
+`forecast_use: hydrodynamic_own` it also forgives peak errors within half the rating's band
+(`peak_tolerance`). Both are recorded with every run. pdmS7's README describes every step.
+Restricted data (H19, FEH SAAR, MOSES) stay off unrestricted volumes and out of this
+repository, as everywhere here: keep site folders outside the Git folder.
 
 ### Which rain series to use
 
@@ -339,7 +342,7 @@ for a logger on local time or stamping the step's end. It ends by writing
 and `calibrate_site.R` takes the recommended rain, its rain error and the warnings from there.
 It tests h19_season's monthly radar factors on years they were not fitted to. Its
 `summary.md` is the short form of `report.html`, drawn from the same blocks, and
-`rain_settings_used.yml` records the settings as used. It needs pdmS7 0.57.0 or later, and sf;
+`rain_settings_used.yml` records the settings as used. It needs pdmS7 0.58.0 or later, and sf;
 reach.rate to check the flow record from stage.
 
 `jobs/single_site/check_h19.R`, a copy of pdmS7's `inst/scripts/check_h19.R`, looks at H19 on
