@@ -345,7 +345,9 @@ for a logger on local time or stamping the step's end. It ends by writing
 and `calibrate_site.R` takes the recommended rain, its rain error and the warnings from there.
 It tests h19_season's monthly radar factors on years they were not fitted to. Its
 `summary.md` is the short form of `report.html`, drawn from the same blocks, and
-`rain_settings_used.yml` records the settings as used. It needs pdmS7 0.59.0 or later, and sf;
+`rain_settings_used.yml` records the settings as used. Each recommended average is rebuilt
+without each gauge in turn (`drop_one_gauge`), to show a gauge that harms it. It needs pdmS7
+0.60.0 or later, and sf;
 reach.rate to check the flow record from stage.
 
 `jobs/single_site/check_h19.R`, a copy of pdmS7's `inst/scripts/check_h19.R`, looks at H19 on

@@ -90,6 +90,13 @@ rain_gauges:
 averages:
   rain_methods: [thiessen, equal, equal_all, idw, multiquadric, multiquadric_lta, kriging,
                  ked_lta, h19, h19_bias, h19_season, multiquadric_h19, ked_h19]
+  # What each gauge adds: each average recommended for calibration rebuilt without each of its
+  # gauges in turn and scored again, so a gauge that harms the average shows. The gauge-only
+  # averages are rebuilt (thiessen, equal, equal_all and idw; the multiquadric and kriging with
+  # four gauges or more); with only radar merges recommended, the best-ranked of these stands
+  # in. It adds a few minutes on a long record, and the report says how long. false to leave
+  # it out.
+  drop_one_gauge: true
 
 # A long-term average rainfall grid: NetCDF in data_folder, on British National Grid, mm a
 # year, such as the Met Office's HadUK-Grid average for 1991 to 2020,
