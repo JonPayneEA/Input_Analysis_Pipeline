@@ -33,6 +33,10 @@ files:
   output_folder: rain_comparison
   flow_file: flow.csv       # river flow, m3/s
   pet_file: pet.csv         # potential evaporation, mm per step
+  # Air temperature, deg C at any step (optional): the PET is then checked against Oudin's
+  # estimate from it, so a PET too high, too low or with the wrong seasons shows.
+  temperature_file: null
+  latitude: null            # degrees north for that check; null takes it from the boundary
 
 # The period compared: from (inclusive) to (exclusive), in UTC. Every series (flow,
 # evaporation, gauges, radar) is cut to it, and gauges are downloaded for it. A series that
