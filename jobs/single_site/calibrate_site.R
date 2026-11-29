@@ -8,7 +8,9 @@
 # Flode Module: standalone; target reach.hydro
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
-# Modified:     2026-11-28 - the calibration mask and the peak tolerance, registered with
+# Modified:     2026-11-29 - choices: auto; the rainfall factor from the rain comparison;
+#               every automatic choice recorded and the run's review list written
+#               2026-11-28 - the calibration mask and the peak tolerance, registered with
 #               the data and recorded in the summary
 #               2026-11-28 - the rain from the rain comparison's calibration_inputs.yml,
 #               with its warnings; forecast_use recorded
@@ -20,7 +22,7 @@
 # Outputs:      An output folder: summary.md, then 1_data, 2_water_balance, 3_events,
 #               4_calibration (the calibration project and its report), 5_diagnostics and
 #               6_input_uncertainty, each with plots (PNG) and tables (CSV)
-# Dependencies: pdmS7 (0.58.0 or later); data.table; yaml
+# Dependencies: pdmS7 (0.59.0 or later); data.table; yaml
 # ============================================================ #
 #
 # How to run it
@@ -70,7 +72,7 @@ suppressPackageStartupMessages({
   library(pdmS7)
   library(data.table)
 })
-stopifnot(utils::packageVersion("pdmS7") >= "0.58.0")
+stopifnot(utils::packageVersion("pdmS7") >= "0.59.0")
 `%||%` <- function(x, y) if (is.null(x)) y else x
 say <- function(...) cat(sprintf(...), "\n", sep = "")
 listed <- function(x) if (length(x)) paste(x, collapse = ", ") else "none"
@@ -222,7 +224,11 @@ if (!is.null(s$calibration_inputs)) {
     note("It warns:", "", paste0("- ", ci$warnings), "")
   }
 }
-note(sprintf("Forecast use: %s.", s$forecast_use), "")
+note(sprintf("Forecast use: %s. Choices: %s. Rainfall factor: %s (%s).", s$forecast_use,
+             s$choices,
+             if (is.null(s$rainfall_factor)) "fixed at 1" else
+               sprintf("searched over %.3f to %.3f", s$rainfall_factor[1], s$rainfall_factor[2]),
+             s$rainfall_factor_reason), "")
 
 # ---- 1. Data ----------------------------------------------------------------------------
 
@@ -585,8 +591,35 @@ note("## What calibration left out, and how it scored the peaks", "",
                ""
              }),
      "")
+# The choices this run made for itself, recorded with the data for review_calibration(): what
+# was chosen, why, whether a person should look, and the setting that overrides it.
+decisions <- list(
+  list(name = "rainfall factor",
+       chosen = if (is.null(s$rainfall_factor)) "fixed at 1" else
+         sprintf("searched over %.3f to %.3f", s$rainfall_factor[1], s$rainfall_factor[2]),
+       reason = s$rainfall_factor_reason, review = s$rainfall_factor_review,
+       setting = "rainfall_factor"),
+  list(name = "peak tolerance",
+       chosen = if (s$peak_tolerance_factor > 0) {
+         sprintf("%g times the rating's band", s$peak_tolerance_factor)
+       } else {
+         "none"
+       },
+       reason = s$peak_tolerance_reason, review = FALSE, setting = "peak_tolerance"),
+  list(name = "mask",
+       chosen = sprintf("%.1f%% of the calibration window left out", 100 * cal_mask$share),
+       reason = if (nrow(cal_mask$masked)) paste(cal_mask$masked$reason, collapse = "; ") else
+         "nothing known to be wrong",
+       review = cal_mask$share > 0.25, setting = "mask_periods, mask_quality"),
+  list(name = "choices", chosen = s$choices,
+       reason = if (identical(s$choices, "auto")) {
+         "every automatic choice taken where the settings leave it unset"
+       } else {
+         "each setting at its own default"
+       },
+       review = FALSE, setting = "choices"))
 calibrate_project(project, forcing, flow, area, calibration, validation, structure = start,
-                  mask = cal_mask, peak_tolerance = peak_tolerance,
+                  mask = cal_mask, peak_tolerance = peak_tolerance, decisions = decisions,
                   stages = stages, recommend = plan$recommend, overrides = overrides,
                   starts = plan$starts, seed = 1L, control = list(maxit = plan$budget),
                   method = "dds", catchment = site$name, gauge = as.character(site$gauge %||% ""),
@@ -596,6 +629,23 @@ calibrate_project(project, forcing, flow, area, calibration, validation, structu
                   reasoning = paste("Starter script, settings", basename(s$file)))
 result <- read_projects(project)
 model <- candidate_model(project)
+# What the run chose for itself, and what wants a person's eye, with the setting to change.
+review <- review_calibration(project)
+fwrite(review, file.path(out, "review.csv"))
+to_review <- review[review$level == "review", , drop = FALSE]
+note("## For review", "",
+     if (nrow(to_review)) {
+       c(sprintf("- **%s**: %s. Change `%s` to override it.", to_review$item, to_review$finding,
+                 to_review$setting),
+         "",
+         paste("Change the setting in", basename(s$file), "and run again into a new output",
+               "folder, with `previous_project` set to this run's project to set the two side",
+               "by side."))
+     } else {
+       "Nothing to review: every choice the run made is recorded in `review.csv`."
+     },
+     "")
+if (nrow(to_review)) say("   For review: %s", paste(to_review$item, collapse = "; "))
 config <- read_entry(project, result$candidate)$configuration
 grade <- function(x) {
   if (!is.finite(x)) "not available" else if (x >= 0.8) "good" else if (x >= 0.6) "fair" else

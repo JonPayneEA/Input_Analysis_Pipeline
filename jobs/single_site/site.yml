@@ -63,9 +63,11 @@ effort: standard
 # 2000 takes about half an hour on ten years of 15-minute data.
 bayes_generations: 2000
 
-# Rainfall. The rainfall factor scales all the rain. Leave it fixed (1) unless the water
-# balance says the rain is too low or too high; then give a range, e.g. [0.9, 1.3].
-rainfall_factor: fixed
+# Rainfall. The rainfall factor scales all the rain. fixed: held at 1. A range, e.g. [0.9, 1.3]:
+# searched over it. auto: the rain comparison's decision (section 3), from the water balance
+# and the rain evidence: searched only where the rain is at fault, and only as far as the
+# evidence allows. null: fixed, or auto under choices: auto.
+rainfall_factor: null
 
 # How far a storm's rain is typically out, as a fraction: 0.15 means 15%. Used to draw the
 # band of flows the rain's errors allow. 0.1 to 0.2 suits a catchment with several gauges; a
@@ -99,6 +101,12 @@ owner: Not recorded
 steward: Not recorded
 
 # ---- 3. From the rain comparison ---------------------------------------------------------
+
+# auto: take every automatic choice a setting here leaves unset (null), each recorded with its
+# reason, and the run marked for review where one wants a person's eye (review_calibration()).
+# manual: each setting at its own default. A setting you give wins either way, so a run can be
+# reviewed, a choice overridden, and the site run again.
+choices: manual
 
 # The output folder of compare_rain.R, which writes calibration_inputs.yml there. Given it,
 # the rain comes from the comparison: the series it recommends, the first to calibrate on,
