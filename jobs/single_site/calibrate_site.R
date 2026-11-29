@@ -8,7 +8,8 @@
 # Flode Module: standalone; target reach.hydro
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
-# Modified:     2026-11-29 - choices: auto; the rainfall factor from the rain comparison;
+# Modified:     2026-11-29 - the stress tests scored with the mask and the peak tolerance
+#               2026-11-29 - choices: auto; the rainfall factor from the rain comparison;
 #               every automatic choice recorded and the run's review list written
 #               2026-11-28 - the calibration mask and the peak tolerance, registered with
 #               the data and recorded in the summary
@@ -72,7 +73,7 @@ suppressPackageStartupMessages({
   library(pdmS7)
   library(data.table)
 })
-stopifnot(utils::packageVersion("pdmS7") >= "0.59.0")
+stopifnot(utils::packageVersion("pdmS7") >= "0.64.0")
 `%||%` <- function(x, y) if (is.null(x)) y else x
 say <- function(...) cat(sprintf(...), "\n", sep = "")
 listed <- function(x) if (length(x)) paste(x, collapse = ", ") else "none"
@@ -829,8 +830,14 @@ if (plan$forecast) {
 }
 if (plan$stress) {
   say("   Stress tests: dry years against wet, and parameters over time")
+  # Scored as the calibration was: the mask, and the rating's band where the peaks are
+  # tolerated. The scores come masked and raw (the scoring column).
+  stress_band <- if (!is.null(peak_tolerance)) {
+    peak_band(flow, peak_tolerance$band, factor = peak_tolerance$factor,
+              cap = peak_tolerance$cap)
+  }
   search <- list(objective = "boxcox", method = "dds", control = list(maxit = plan$budget),
-                 starts = 1L, log_scale = log_scale)
+                 starts = 1L, log_scale = log_scale, mask = cal_mask$keep, band = stress_band)
   sst <- do.call(split_sample_test, c(list(config, forcing, flow, lower, upper), search))
   fwrite(sst$scores, file.path(d5, "dry_against_wet.csv"))
   drift <- do.call(parameter_drift, c(list(config, forcing, flow, lower, upper, periods = 3L),
@@ -846,7 +853,8 @@ if (plan$stress) {
   #   (see sensitivity.png).
   png_of(file.path(d5, "parameter_drift.png"), function() plot(drift))
   note("- `dry_against_wet.csv`: calibrated on the drier years, scored on the wetter, and the",
-       "  reverse. A large drop means the model will not hold in a wetter future.",
+       "  reverse. A large drop means the model will not hold in a wetter future. The",
+       "  `masked` rows are scored as the calibration was; the `raw` rows take every flow.",
        "- `parameter_drift.png`: parameters calibrated period by period. A steady drift points",
        "  to a change in the catchment or the record, such as a new rain gauge.", "")
 }

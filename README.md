@@ -295,7 +295,8 @@ the config as the Python jobs do, checks the packages, runs the script and shows
 and its tests live in pdmS7. It runs in RStudio on a desktop, not on a cluster: it stops after
 the data checks and waits for the trainee to read them.
 
-It needs pdmS7 0.59.0 or later. Set up a folder for the site, or a practice one with made-up
+Its stress tests are scored as the calibration was, with its mask and peak tolerance, and raw
+beside them. It needs pdmS7 0.64.0 or later. Set up a folder for the site, or a practice one with made-up
 data that is ready to run, then run the starter from this repository:
 
 ```r
