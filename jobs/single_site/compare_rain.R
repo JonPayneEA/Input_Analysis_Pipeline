@@ -9,7 +9,8 @@
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
 # Tier:         1
-# Modified:     2026-11-29 - where the flow's quality codes fall, by band and by year
+# Modified:     2026-11-29 - the PET checked against Oudin's estimate from the temperature
+#               2026-11-29 - where the flow's quality codes fall, by band and by year
 #               2026-11-29 - the catchment area that would close the balance's gap
 #               2026-11-29 - what each gauge adds: drop-one-gauge on the averages recommended
 #               2026-11-29 - the rainfall factor's range from the balance, handed over
@@ -48,7 +49,7 @@
 # Outputs:      A folder: summary.md, rain_ranking.csv, weights_and_error.csv, plots each with a
 #               note on how to read it, and catchment_rain/ with each average built, as CSV
 #               ready for calibrate_site.R
-# Dependencies: pdmS7 (0.62.0 or later); sf for a shapefile and the search; reach.io
+# Dependencies: pdmS7 (0.63.0 or later); sf for a shapefile and the search; reach.io
 #               to find and download the gauges; arrow (or nanoparquet) for the processed
 #               H19 extracts, ncdf4 for the daily H19 files; reach.rate to check the flow
 #               record from stage, gaugings and ratings
@@ -115,8 +116,8 @@ library(data.table)
 
 # The script is written for this pdmS7 or later: an older one lacks functions it uses, and
 # would fail part way through.
-if (utils::packageVersion("pdmS7") < "0.62.0") {
-  stop("compare_rain.R needs pdmS7 0.62.0 or later; this is ",
+if (utils::packageVersion("pdmS7") < "0.63.0") {
+  stop("compare_rain.R needs pdmS7 0.63.0 or later; this is ",
        as.character(utils::packageVersion("pdmS7")),
        ". Update it with remotes::install_github(\"JonPayneEA/PDMS7\"), then restart R.",
        call. = FALSE)
@@ -1411,6 +1412,33 @@ if (!is.null(flow_qc$by_band)) {
   fwrite(flow_qc$by_year, file.path(output_folder, "flow_quality_by_year.csv"))
 }
 say("Flow quality codes: %s", flow_qc$verdict)
+
+# The PET against Oudin's estimate from the air temperature, if a temperature file is given: a
+# PET too high or too low reads, in the water balance, as rain too low or a slow loss.
+pet_qc <- NULL
+if (!is.null(temperature_file)) {
+  if (!file.exists(here(temperature_file))) {
+    stop("Cannot find the temperature file ", here(temperature_file), ".", call. = FALSE)
+  }
+  temperature_series <- read_hydro_series(here(temperature_file))
+  # The latitude, near enough for the radiation term: British National Grid's true origin is at
+  # 49 deg N, 100 km south of its false origin, and a degree of latitude is about 111.2 km.
+  site_latitude <- if (!is.null(latitude)) {
+    latitude
+  } else if (!is.null(boundary)) {
+    49 + (attr(boundary, "centroid")[["y"]] + 100000) / 111200
+  }
+  if (is.null(site_latitude)) {
+    stop("The PET check needs the latitude: set latitude in the settings, or give the ",
+         "catchment boundary.", call. = FALSE)
+  }
+  pet_qc <- pet_check(grid$time, pe, temperature_series$time, temperature_series$value,
+                      latitude = site_latitude)
+  if (!is.null(pet_qc$monthly)) {
+    fwrite(pet_qc$monthly, file.path(output_folder, "pet_check_by_month.csv"))
+  }
+  say("PET against Oudin's: %s", pet_qc$verdict)
+}
 
 # The first and last steps compared, and the time after the last.
 compared_from <- format(min(grid$time), "%Y-%m-%d %H:%M")
@@ -3558,6 +3586,10 @@ handoff_warnings <- c(
               diagnosis$gap$area_low_km2, diagnosis$gap$area_high_km2, area_km2)
     }
   },
+  if (!is.null(pet_qc) && !pet_qc$verdict %in% c("in line", "not assessed")) {
+    sprintf(paste("PET: %s. %s The water balance and the rainfall factor rest on it: check the",
+                  "PET before reading either."), pet_qc$verdict, pet_qc$why)
+  },
   if (flow_qc$verdict %in% c("flags gather at the peaks", "flags gather in some years")) {
     sprintf(paste("Flow quality codes: %s. %s Leave flagged flow out of calibration with",
                   "mask_quality in site.yml if it is wrong, not merely doubted."),
@@ -3878,6 +3910,18 @@ blocks <- c(
        if (!is.null(flow_qc$by_year)) {
          report_table(flow_qc$by_year, caption = "The flow's quality codes by water year")
        }),
+  if (!is.null(pet_qc)) {
+    list(report_heading("The potential evaporation", 3),
+         report_text("The PET set against Oudin's estimate from the air temperature, from the",
+                     "same place and days. Oudin's formula is rough, so only a wide departure",
+                     "counts: a PET too high or too low reads, in the water balance, as rain",
+                     "too low or a slow loss."),
+         alert(sprintf("PET: %s. %s", pet_qc$verdict, pet_qc$why),
+               pet_qc$verdict %in% c("in line", "not assessed")),
+         if (!is.null(pet_qc$monthly)) {
+           report_table(pet_qc$monthly, caption = "The PET against Oudin's, month by month")
+         })
+  },
 
   # The averages and their weights.
   list(report_heading("The catchment averages"),
