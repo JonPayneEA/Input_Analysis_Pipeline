@@ -346,10 +346,10 @@ and `calibrate_site.R` takes the recommended rain, its rain error and the warnin
 It tests h19_season's monthly radar factors on years they were not fitted to. Its
 `summary.md` is the short form of `report.html`, drawn from the same blocks, and
 `rain_settings_used.yml` records the settings as used. Each recommended average is rebuilt
-without each gauge in turn (`drop_one_gauge`), to show a gauge that harms it. Where the balance fails, it gives the
-catchment area that would close the gap, to show a boundary drawn wrong or groundwater crossing
-it. It counts the flow file's quality codes by flow band and water year, to show flags gathered
-at the peaks. It needs pdmS7 0.62.0 or later, and sf;
+without each gauge in turn (`drop_one_gauge`), to show a gauge that harms it. Where the
+balance fails, it gives the catchment area that would close the gap, to show a boundary drawn
+wrong or groundwater crossing it. It counts the flow file's quality codes by flow band and
+water year, to show flags gathered at the peaks. It needs pdmS7 0.62.0 or later, and sf;
 reach.rate to check the flow record from stage.
 
 `jobs/single_site/check_h19.R`, a copy of pdmS7's `inst/scripts/check_h19.R`, looks at H19 on
