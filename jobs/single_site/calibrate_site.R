@@ -8,7 +8,8 @@
 # Flode Module: standalone; target reach.hydro
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
-# Modified:     2026-11-29 - the stress tests scored with the mask and the peak tolerance
+# Modified:     2026-11-29 - the Bayesian calibration with the mask
+#               2026-11-29 - the stress tests scored with the mask and the peak tolerance
 #               2026-11-29 - choices: auto; the rainfall factor from the rain comparison;
 #               every automatic choice recorded and the run's review list written
 #               2026-11-28 - the calibration mask and the peak tolerance, registered with
@@ -73,7 +74,7 @@ suppressPackageStartupMessages({
   library(pdmS7)
   library(data.table)
 })
-stopifnot(utils::packageVersion("pdmS7") >= "0.64.0")
+stopifnot(utils::packageVersion("pdmS7") >= "0.65.0")
 `%||%` <- function(x, y) if (is.null(x)) y else x
 say <- function(...) cat(sprintf(...), "\n", sep = "")
 listed <- function(x) if (length(x)) paste(x, collapse = ", ") else "none"
@@ -1371,9 +1372,11 @@ note("### Storm-by-storm rain errors", "",
 if (plan$bayes) {
   say("   Parameter uncertainty: a Bayesian calibration")
   to_cal_end <- forcing$time <= as.POSIXct(calibration[2], tz = "UTC")
+  # The calibration's mask: flow known to be wrong leaves the likelihood. The peak tolerance
+  # has no place in a likelihood, so this band is for the rated flow.
   bayes <- calibrate_bayes(config, forcing[to_cal_end, ], flow[to_cal_end], lower, upper,
                            generations = s$bayes_generations, warmup = warm,
-                           log_scale = log_scale)
+                           log_scale = log_scale, mask = cal_mask$keep[to_cal_end])
   fwrite(bayes$summary, file.path(d6, "parameter_posterior.csv"))
   band <- posterior_band(bayes, forcing, draws = 100L)
   covered <- in_val & is.finite(flow)
@@ -1396,7 +1399,13 @@ if (plan$bayes) {
   })
   unsettled <- bayes$summary$parameter[bayes$summary$rhat > 1.2]
   note("### Parameter uncertainty", "",
-       "A Bayesian calibration finds every parameter set the calibration years allow.",
+       paste("A Bayesian calibration finds every parameter set the calibration years allow,",
+             "leaving out the flow the calibration masked."),
+       if (!is.null(peak_tolerance)) {
+         paste("- The peaks were tolerated within the rating's band in the calibration, but",
+               "a likelihood cannot take that, so this band is for the rated flow, not the",
+               "true flow.")
+       },
        sprintf("- %.0f%% of the observed validation flow falls inside its 90%% band.",
                100 * coverage),
        sprintf("- Parameters whose search had not settled (rhat above 1.2): %s.%s",
