@@ -9,7 +9,8 @@
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
 # Tier:         1
-# Modified:     2026-11-29 - what each gauge adds: drop-one-gauge on the averages recommended
+# Modified:     2026-11-29 - the catchment area that would close the balance's gap
+#               2026-11-29 - what each gauge adds: drop-one-gauge on the averages recommended
 #               2026-11-29 - the rainfall factor's range from the balance, handed over
 #               2026-11-28 - the mask periods and the rating band in calibration_inputs.yml
 #               2026-11-28 - one product: summary.md is the report's marked blocks; the
@@ -46,7 +47,7 @@
 # Outputs:      A folder: summary.md, rain_ranking.csv, weights_and_error.csv, plots each with a
 #               note on how to read it, and catchment_rain/ with each average built, as CSV
 #               ready for calibrate_site.R
-# Dependencies: pdmS7 (0.60.0 or later); sf for a shapefile and the search; reach.io
+# Dependencies: pdmS7 (0.61.0 or later); sf for a shapefile and the search; reach.io
 #               to find and download the gauges; arrow (or nanoparquet) for the processed
 #               H19 extracts, ncdf4 for the daily H19 files; reach.rate to check the flow
 #               record from stage, gaugings and ratings
@@ -113,8 +114,8 @@ library(data.table)
 
 # The script is written for this pdmS7 or later: an older one lacks functions it uses, and
 # would fail part way through.
-if (utils::packageVersion("pdmS7") < "0.60.0") {
-  stop("compare_rain.R needs pdmS7 0.60.0 or later; this is ",
+if (utils::packageVersion("pdmS7") < "0.61.0") {
+  stop("compare_rain.R needs pdmS7 0.61.0 or later; this is ",
        as.character(utils::packageVersion("pdmS7")),
        ". Update it with remotes::install_github(\"JonPayneEA/PDMS7\"), then restart R.",
        call. = FALSE)
@@ -3533,6 +3534,17 @@ handoff_warnings <- c(
             recommended$series[1], toString(h$gauge),
             if (nrow(h) == 1) "that gauge" else "those gauges")
   },
+  if (diagnosis$gap$kind %in% c("deficit", "excess") &&
+      isTRUE(is.finite(diagnosis$gap$area_low_km2))) {
+    near <- if (diagnosis$gap$kind == "deficit") diagnosis$gap$area_high_km2 else
+      diagnosis$gap$area_low_km2
+    if (abs(near / area_km2 - 1) <= 0.25) {
+      sprintf(paste("The balance would close on a catchment of %.1f to %.1f km2 against the",
+                    "%.1f km2 given: check the boundary and the geology, as groundwater",
+                    "crossing it would also explain the gap."),
+              diagnosis$gap$area_low_km2, diagnosis$gap$area_high_km2, area_km2)
+    }
+  },
   if (isTRUE(fc_choice$review)) {
     sprintf("Rainfall factor, for review: %s.", fc_choice$reason)
   },
@@ -4154,6 +4166,15 @@ blocks <- c(
                                  "storage looks like a loss or a gain. The rating's evidence",
                                  "still was.")),
                     diagnosis$gap$kind == "closes"),
+       if (diagnosis$gap$kind %in% c("deficit", "excess") &&
+           isTRUE(is.finite(diagnosis$gap$area_low_km2))) {
+         in_summary(report_text(sprintf(paste(
+           "The area that would close the gap: the flow would fit Fu's range on %.1f to %.1f",
+           "km2, against the %.1f km2 given. A catchment drawn too large or too small, or",
+           "groundwater crossing its boundary (common on chalk and sandstone), moves the",
+           "area by that much; a gap far beyond a quarter of the area is unlikely to be the",
+           "area alone."), diagnosis$gap$area_low_km2, diagnosis$gap$area_high_km2, area_km2)))
+       },
        in_summary(report_table(diagnosis$suspects, caption = "The suspects, most likely first")),
        alert(sprintf("Rating: %s. %s", follow_up$verdict, follow_up$why),
                     !follow_up$action_needed),
