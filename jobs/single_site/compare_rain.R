@@ -9,7 +9,8 @@
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
 # Tier:         1
-# Modified:     2026-11-29 - the catchment area that would close the balance's gap
+# Modified:     2026-11-29 - where the flow's quality codes fall, by band and by year
+#               2026-11-29 - the catchment area that would close the balance's gap
 #               2026-11-29 - what each gauge adds: drop-one-gauge on the averages recommended
 #               2026-11-29 - the rainfall factor's range from the balance, handed over
 #               2026-11-28 - the mask periods and the rating band in calibration_inputs.yml
@@ -47,7 +48,7 @@
 # Outputs:      A folder: summary.md, rain_ranking.csv, weights_and_error.csv, plots each with a
 #               note on how to read it, and catchment_rain/ with each average built, as CSV
 #               ready for calibrate_site.R
-# Dependencies: pdmS7 (0.61.0 or later); sf for a shapefile and the search; reach.io
+# Dependencies: pdmS7 (0.62.0 or later); sf for a shapefile and the search; reach.io
 #               to find and download the gauges; arrow (or nanoparquet) for the processed
 #               H19 extracts, ncdf4 for the daily H19 files; reach.rate to check the flow
 #               record from stage, gaugings and ratings
@@ -114,8 +115,8 @@ library(data.table)
 
 # The script is written for this pdmS7 or later: an older one lacks functions it uses, and
 # would fail part way through.
-if (utils::packageVersion("pdmS7") < "0.61.0") {
-  stop("compare_rain.R needs pdmS7 0.61.0 or later; this is ",
+if (utils::packageVersion("pdmS7") < "0.62.0") {
+  stop("compare_rain.R needs pdmS7 0.62.0 or later; this is ",
        as.character(utils::packageVersion("pdmS7")),
        ". Update it with remotes::install_github(\"JonPayneEA/PDMS7\"), then restart R.",
        call. = FALSE)
@@ -1399,6 +1400,18 @@ if (length(keep) < length(grid$time)) {
 } else {
   limiting <- character(0)
 }
+# Where the flow's quality codes fall, by flow band and by water year: read, never set, as
+# quality control belongs to reach.validate. Flags gathered at the peaks matter most, as the
+# peaks are what a flood model is fitted to.
+flow_codes <- attr(raw$flow, "quality")
+flow_qc <- flow_quality(grid$time, flow,
+                        if (!is.null(flow_codes)) flow_codes[match(grid$time, raw$flow$time)])
+if (!is.null(flow_qc$by_band)) {
+  fwrite(flow_qc$by_band, file.path(output_folder, "flow_quality_by_band.csv"))
+  fwrite(flow_qc$by_year, file.path(output_folder, "flow_quality_by_year.csv"))
+}
+say("Flow quality codes: %s", flow_qc$verdict)
+
 # The first and last steps compared, and the time after the last.
 compared_from <- format(min(grid$time), "%Y-%m-%d %H:%M")
 compared_to <- format(max(grid$time) + 3600 * step_hours, "%Y-%m-%d %H:%M")
@@ -3545,6 +3558,11 @@ handoff_warnings <- c(
               diagnosis$gap$area_low_km2, diagnosis$gap$area_high_km2, area_km2)
     }
   },
+  if (flow_qc$verdict %in% c("flags gather at the peaks", "flags gather in some years")) {
+    sprintf(paste("Flow quality codes: %s. %s Leave flagged flow out of calibration with",
+                  "mask_quality in site.yml if it is wrong, not merely doubted."),
+            flow_qc$verdict, flow_qc$why)
+  },
   if (isTRUE(fc_choice$review)) {
     sprintf("Rainfall factor, for review: %s.", fc_choice$reason)
   },
@@ -3847,6 +3865,19 @@ blocks <- c(
        }),
   plot_blocks("gauge_map.png", "The catchment and the gauges in use"),
   plot_blocks("nearby_gauges.png", "The gauges around the catchment, from the search"),
+  list(report_heading("The flow's quality codes", 3),
+       report_text("The flow file's own quality codes, by flow band (the peaks are the highest",
+                   "1% of flows) and by water year: read here, never set, as quality control",
+                   "belongs upstream. Flags gathered at the peaks matter most, as the peaks are",
+                   "what a flood model is fitted to."),
+       alert(sprintf("Flow quality codes: %s. %s", flow_qc$verdict, flow_qc$why),
+             flow_qc$verdict %in% c("flags are few", "no quality codes")),
+       if (!is.null(flow_qc$by_band)) {
+         in_summary(report_table(flow_qc$by_band, caption = "The flow's quality codes by band"))
+       },
+       if (!is.null(flow_qc$by_year)) {
+         report_table(flow_qc$by_year, caption = "The flow's quality codes by water year")
+       }),
 
   # The averages and their weights.
   list(report_heading("The catchment averages"),
