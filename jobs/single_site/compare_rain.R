@@ -9,7 +9,8 @@
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
 # Tier:         1
-# Modified:     2026-11-28 - the mask periods and the rating band in calibration_inputs.yml
+# Modified:     2026-11-29 - the rainfall factor's range from the balance, handed over
+#               2026-11-28 - the mask periods and the rating band in calibration_inputs.yml
 #               2026-11-28 - one product: summary.md is the report's marked blocks; the
 #               settings as used written beside it; what goes to calibration reported
 #               2026-11-28 - h19_season's monthly factors tested out of sample
@@ -44,7 +45,7 @@
 # Outputs:      A folder: summary.md, rain_ranking.csv, weights_and_error.csv, plots each with a
 #               note on how to read it, and catchment_rain/ with each average built, as CSV
 #               ready for calibrate_site.R
-# Dependencies: pdmS7 (0.58.0 or later); sf for a shapefile and the search; reach.io
+# Dependencies: pdmS7 (0.59.0 or later); sf for a shapefile and the search; reach.io
 #               to find and download the gauges; arrow (or nanoparquet) for the processed
 #               H19 extracts, ncdf4 for the daily H19 files; reach.rate to check the flow
 #               record from stage, gaugings and ratings
@@ -111,8 +112,8 @@ library(data.table)
 
 # The script is written for this pdmS7 or later: an older one lacks functions it uses, and
 # would fail part way through.
-if (utils::packageVersion("pdmS7") < "0.58.0") {
-  stop("compare_rain.R needs pdmS7 0.58.0 or later; this is ",
+if (utils::packageVersion("pdmS7") < "0.59.0") {
+  stop("compare_rain.R needs pdmS7 0.59.0 or later; this is ",
        as.character(utils::packageVersion("pdmS7")),
        ". Update it with remotes::install_github(\"JonPayneEA/PDMS7\"), then restart R.",
        call. = FALSE)
@@ -3370,6 +3371,10 @@ png_of("flood_ratio_vs_rain.png", function() {
 # calibration_inputs.yml: the series recommended, in order, the first to calibrate on; its
 # rain error; and what a calibration on it should know. A site's site.yml names this folder
 # (rain_comparison:) and calibrate_site.R reads it, repeating the warnings at its start.
+# The rainfall factor: whether calibration should search it, and over what range, from the
+# balance and the rain evidence (fc-bounds-design.md). The site's settings take it with
+# rainfall_factor: auto, or choices: auto.
+fc_choice <- fc_range(diagnosis)
 handoff_warnings <- c(
   {
     i_first <- match(recommended$series[1], ranking$rain)
@@ -3390,6 +3395,9 @@ handoff_warnings <- c(
   if (!is.null(clocks)) {
     out <- clocks[!clocks$verdict %in% c("in step", "not enough rain"), ]
     if (nrow(out)) sprintf("Gauge %s's clock: %s. %s", out$gauge, out$verdict, out$why)
+  },
+  if (isTRUE(fc_choice$review)) {
+    sprintf("Rainfall factor, for review: %s.", fc_choice$reason)
   },
   if ("h19_season" %in% recommended$series && !is.null(factor_test) &&
       factor_test$verdict != "the factors hold") {
@@ -3447,7 +3455,8 @@ write_calibration_inputs(file.path(output_folder, "calibration_inputs.yml"),
                                            utils::packageVersion("pdmS7")),
                          mask = handoff_mask,
                          rating_band = handoff_band,
-                         rating_band_source = handoff_band_source)
+                         rating_band_source = handoff_band_source,
+                         rainfall_factor = fc_choice)
 
 # The ranking and the weights in the console too.
 print(ranking[, c("rain", "mean_rank", "runoff_ratio", "total_apart_pct", "response_r",
@@ -4110,6 +4119,11 @@ blocks <- c(
        } else {
          "No warnings."
        })),
+       in_summary(report_text(sprintf("The rainfall factor: %s, as %s.",
+                                      if (is.null(fc_choice$range)) "fixed at 1" else
+                                        sprintf("searched over %.3f to %.3f",
+                                                fc_choice$range[1], fc_choice$range[2]),
+                                      fc_choice$reason))),
        in_summary(report_text(sprintf(paste("To leave out of calibration: %s. For the peak",
                                             "tolerance: %s."),
                                       if (is.null(handoff_mask) || !nrow(handoff_mask)) {
