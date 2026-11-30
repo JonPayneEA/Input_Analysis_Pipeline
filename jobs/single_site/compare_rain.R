@@ -9,7 +9,8 @@
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
 # Tier:         1
-# Modified:     2026-11-30 - the analysis moved into the package (R/rain_*.R), unchanged
+# Modified:     2026-11-30 - the data in moved into the package (R/rain_*.R), unchanged
+#               2026-11-30 - the analysis moved into the package (R/rain_*.R), unchanged
 #               2026-11-29 - the PET checked against Oudin's estimate from the temperature
 #               2026-11-29 - where the flow's quality codes fall, by band and by year
 #               2026-11-29 - the catchment area that would close the balance's gap
@@ -117,8 +118,8 @@ library(data.table)
 
 # The script is written for this pdmS7 or later: an older one lacks functions it uses, and
 # would fail part way through.
-if (utils::packageVersion("pdmS7") < "0.67.0") {
-  stop("compare_rain.R needs pdmS7 0.67.0 or later; this is ",
+if (utils::packageVersion("pdmS7") < "0.68.0") {
+  stop("compare_rain.R needs pdmS7 0.68.0 or later; this is ",
        as.character(utils::packageVersion("pdmS7")),
        ". Update it with remotes::install_github(\"JonPayneEA/PDMS7\"), then restart R.",
        call. = FALSE)
@@ -222,11 +223,7 @@ nearby_file <- file.path(output_folder, "nearby_gauges.csv")
 
 # A gauge's name in the tables and plots: its station name, made short and safe (lower case,
 # underscores, never starting with a digit, and never the same as another's).
-name_of <- function(label) {
-  n <- gsub("^_+|_+$", "", gsub("[^a-z0-9]+", "_", tolower(label)))
-  n <- ifelse(nzchar(n) & !grepl("^[0-9]", n), n, paste0("gauge_", n))
-  make.unique(n, sep = "_")
-}
+name_of <- pdmS7:::.rain_gauge_name
 
 if (identical(gauge_source, "hydrology_api")) {
   if (!requireNamespace("reach.io", quietly = TRUE)) {
@@ -238,11 +235,7 @@ if (identical(gauge_source, "hydrology_api")) {
 
   # The 15-minute rain measure of each station found, the qualified one first where there are
   # two.
-  rain_measures <- function(found) {
-    rain <- as.data.frame(found)[found$parameter %in% "rainfall" & found$period %in% "15min", ]
-    rain <- rain[order(rain$notation, !grepl("qualified$", rain$measure_notation)), ]
-    rain[!duplicated(rain$notation), ]
-  }
+  rain_measures <- pdmS7:::.rain_measures
 
   if (!length(gauge_ids)) {
     # The search: every 15-minute rain gauge within the radius of the centroid.
@@ -258,9 +251,7 @@ if (identical(gauge_source, "hydrology_api")) {
 
     # By default, the radius reaches the boundary's farthest point from the centroid, plus
     # 10 km: a fixed radius would miss gauges beyond the far end of a long catchment.
-    reach_km <- max(sqrt((boundary$x - centroid[["x"]])^2 +
-                           (boundary$y - centroid[["y"]])^2)) / 1000
-    radius <- if (is.null(search_radius_km)) ceiling(reach_km + 10) else search_radius_km
+    radius <- pdmS7:::.rain_search_radius(boundary, centroid, search_radius_km)
 
     # The API searches by latitude and longitude, so the centroid is moved off the grid.
     lonlat <- sf::st_coordinates(sf::st_transform(sf::st_sfc(sf::st_point(unname(centroid)),
@@ -270,34 +261,17 @@ if (identical(gauge_source, "hydrology_api")) {
     rain <- rain_measures(reach.io::find_stations(lat = lonlat[1, "Y"],
                                                   long = lonlat[1, "X"],
                                                   dist = radius))
-    # Gauges are chosen and downloaded by WISKI ID, so a station without one is left out.
-    rain <- rain[!is.na(rain$wiskiID) & nzchar(rain$wiskiID), ]
-    if (!nrow(rain)) {
+    # Gauges are chosen and downloaded by WISKI ID, so a station without one is left out. Each
+    # gauge's place: inside or how far outside the boundary, and how far from the centroid. The
+    # list is sorted nearest the catchment first.
+    nearby <- pdmS7:::.rain_nearby(rain, boundary, centroid)
+    if (is.null(nearby)) {
       stop("No 15-minute rain gauges with a WISKI ID within ",
            radius,
            " km. Set ",
            "search_radius_km larger.",
            call. = FALSE)
     }
-
-    # Each gauge's place: inside or how far outside the boundary, and how far from the
-    # centroid. The list is sorted nearest the catchment first.
-    x <- as.numeric(rain$easting)
-    y <- as.numeric(rain$northing)
-    outside <- distance_to_boundary(x, y, boundary) / 1000
-    nearby <- data.frame(
-      wiski_id = rain$wiskiID,
-      label = rain$label,
-      name = name_of(rain$label),
-      x = x,
-      y = y,
-      inside = outside == 0,
-      km_outside = round(outside, 1),
-      km_from_centroid = round(sqrt((x - centroid[["x"]])^2 + (y - centroid[["y"]])^2) / 1000,
-                               1),
-      measure = rain$measure_notation
-    )
-    nearby <- nearby[order(nearby$km_outside, nearby$km_from_centroid), ]
     fwrite(nearby, nearby_file)
 
     # HOW TO READ nearby_gauges.png
@@ -378,32 +352,14 @@ if (identical(gauge_source, "hydrology_api")) {
     data.table(wiski_id = character(0))
   }
   ids <- as.character(gauge_ids)
-  if (anyDuplicated(ids)) stop("gauge_ids lists a gauge twice.", call. = FALSE)
-  info <- do.call(rbind, lapply(ids, function(id) {
-    k <- match(id, listed$wiski_id)
-    if (!is.na(k)) {
-      return(data.frame(wiski_id = id,
-                        label = listed$label[k],
-                        x = as.numeric(listed$x[k]),
-                        y = as.numeric(listed$y[k]),
-                        measure = listed$measure[k]))
-    }
-    # Not in the list (chosen without a search, or from further away): one request to find it.
+  # Not in the list (chosen without a search, or from further away): one request to find it.
+  chosen_gauges <- pdmS7:::.rain_gauge_info(ids, listed, function(id) {
     pause()
-    rain <- rain_measures(reach.io::find_stations(wiski_ids = id))
-    if (!nrow(rain)) stop("No 15-minute rainfall at WISKI ID ", id, ".", call. = FALSE)
-    data.frame(wiski_id = id,
-               label = rain$label[1],
-               x = as.numeric(rain$easting[1]),
-               y = as.numeric(rain$northing[1]),
-               measure = rain$measure_notation[1])
-  }))
+    rain_measures(reach.io::find_stations(wiski_ids = id))
+  })
+  info <- chosen_gauges$info
   # The same table as for gauge files of your own, so the rest of the script treats both alike.
-  gauges <- data.frame(name = name_of(info$label),
-                       file = paste0("rain_", ids, ".csv"),
-                       wiski_id = ids,
-                       x = info$x,
-                       y = info$y)
+  gauges <- chosen_gauges$gauges
 
   # The downloads cover the period compared and, when the gauges are corrected, the long
   # record too. A file already there is used when it was downloaded for at least that window
@@ -414,22 +370,6 @@ if (identical(gauge_source, "hydrology_api")) {
   dl_from <- if (correcting) min(period_from, correction_from) else period_from
   dl_to <- if (correcting) max(period_to, correction_to) else period_to
   record_file <- here("gauge_downloads_record.csv")
-  record <- if (file.exists(record_file)) {
-    fread(record_file, colClasses = "character")
-  } else {
-    data.table(wiski_id = character(0), from = character(0), to = character(0))
-  }
-
-  # Whether gauge i's file already covers the download window. The dates are ISO text, so
-  # they compare in order as text.
-  covered <- function(i, path) {
-    k <- match(ids[i], record$wiski_id)
-    if (!is.na(k)) return(record$from[k] <= dl_from && record$to[k] >= dl_to)
-    t <- as.POSIXct(fread(path, select = 1L)[[1]], tz = "UTC")
-    min(t, na.rm = TRUE) <= as.POSIXct(dl_from, tz = "UTC") + 86400 &&
-      max(t, na.rm = TRUE) >= as.POSIXct(dl_to, tz = "UTC") - 2 * 86400
-  }
-
   # The previous run's download table, so a gauge already downloaded keeps its counts of
   # readings and quality flags.
   earlier_file <- file.path(output_folder, "gauge_downloads.csv")
@@ -439,70 +379,17 @@ if (identical(gauge_source, "hydrology_api")) {
     data.table(wiski_id = character(0))
   }
 
-  downloads <- do.call(rbind, lapply(seq_len(nrow(gauges)), function(i) {
-    path <- here(gauges$file[i])
-    if (file.exists(path) && covered(i, path)) {
-      say("  %s (%s): using %s, already downloaded", gauges$name[i], ids[i], basename(path))
-      k <- match(ids[i], earlier$wiski_id)
-      if (!is.na(k) && !is.na(suppressWarnings(as.integer(earlier$readings[k])))) {
-        return(data.frame(gauge = gauges$name[i],
-                          wiski_id = ids[i],
-                          label = info$label[i],
-                          readings = as.integer(earlier$readings[k]),
-                          missing = as.integer(earlier$missing[k]),
-                          flags = earlier$flags[k],
-                          file = basename(path)))
-      }
-      return(data.frame(gauge = gauges$name[i],
-                        wiski_id = ids[i],
-                        label = info$label[i],
-                        readings = NA,
-                        missing = NA,
-                        flags = NA,
-                        file = basename(path)))
-    }
-
-    # A year at a time, each request after a pause.
-    chunks <- reach.io::make_date_chunks(dl_from, dl_to)
-    say("  %s (%s, %s): downloading %d year%s",
-        gauges$name[i],
-        ids[i],
-        info$label[i],
-        nrow(chunks),
-        if (nrow(chunks) == 1) "" else "s")
-    readings <- data.table::rbindlist(lapply(seq_len(nrow(chunks)), function(k) {
+  # A year at a time, each request after a pause. Readings flagged Missing become gaps; the
+  # rest are written as they came, and the window downloaded is noted, so the next run knows
+  # the file covers it. The other quality flags are counted for the summary.
+  downloads <- pdmS7:::.rain_download_gauges(
+    gauges, info, dl_from, dl_to, data_folder, record_file, earlier,
+    chunks = reach.io::make_date_chunks,
+    fetch = function(measure, from, to) {
       pause()
-      reach.io::fetch_readings(info$measure[i], chunks$chunk_from[k], chunks$chunk_to[k])
-    }), fill = TRUE)
-    if (!nrow(readings)) stop("No readings for ", ids[i], " in the dates asked.", call. = FALSE)
-
-    # Readings flagged Missing become gaps; the rest are written as they came.
-    value <- as.numeric(readings$value)
-    quality <- if ("quality" %in% names(readings)) readings$quality else rep(NA, nrow(readings))
-    value[quality %in% "Missing"] <- NA
-    data.table::fwrite(data.table::data.table(time = format(readings$dateTime,
-                                                            "%Y-%m-%d %H:%M:%S",
-                                                            tz = "UTC"),
-                                              value = value),
-                       path)
-
-    # Note the window downloaded, so the next run knows the file covers it.
-    record <<- rbind(record[record$wiski_id != ids[i]],
-                     data.table(wiski_id = ids[i], from = dl_from, to = dl_to))
-    fwrite(record, record_file)
-
-    # The other quality flags, counted for the summary.
-    flagged <- table(quality[!quality %in% c("Good", "Missing", NA)])
-    data.frame(gauge = gauges$name[i],
-               wiski_id = ids[i],
-               label = info$label[i],
-               readings = nrow(readings),
-               missing = sum(is.na(value)),
-               flags = if (length(flagged)) {
-                 paste(sprintf("%s %d", names(flagged), as.integer(flagged)), collapse = ", ")
-               } else "none",
-               file = basename(path))
-  }))
+      reach.io::fetch_readings(measure, from, to)
+    },
+    say = say)
   fwrite(downloads, file.path(output_folder, "gauge_downloads.csv"))
 } else if (!identical(gauge_source, "files")) {
   stop("gauge_source must be \"hydrology_api\" or \"files\".", call. = FALSE)
@@ -510,110 +397,42 @@ if (identical(gauge_source, "hydrology_api")) {
 
 # ---- The names of the series --------------------------------------------------------------
 
-gauge_names <- as.character(gauges$name)
-
-# Thiessen weights may name a gauge by its WISKI ID: put its name in its place.
-if (length(thiessen_weights) && !is.null(gauges$wiski_id)) {
-  by_id <- match(names(thiessen_weights), gauges$wiski_id)
-  names(thiessen_weights)[!is.na(by_id)] <- gauge_names[by_id[!is.na(by_id)]]
-}
-
-# The averages the script builds have these names, so no gauge or other series may take one.
-built_names <- c("thiessen", "equal", "equal_all", "idw", "multiquadric", "multiquadric_lta",
-                 "kriging", "ked_lta", "h19", "h19_bias", "h19_season", "multiquadric_h19",
-                 "ked_h19")
-unknown_methods <- setdiff(rain_methods, built_names)
-if (length(unknown_methods)) {
-  stop("rain_methods names averages the script cannot build: ",
-       toString(unknown_methods),
-       ". The averages it can build: ",
-       toString(built_names),
-       ".",
-       call. = FALSE)
-}
+# Thiessen weights may name a gauge by its WISKI ID: put its name in its place. The averages
+# the script builds have their names, so no gauge or other series may take one.
+names_checked <- pdmS7:::.rain_series_names(gauges, thiessen_weights, rain_methods,
+                                            names(other_rain_files))
+gauge_names <- names_checked$gauge_names
+thiessen_weights <- names_checked$thiessen_weights
+built_names <- pdmS7:::.rain_built_names
 
 # The averages asked for that cannot be built, with the reason, for the summary and the report.
 skipped_methods <- character(0)
 skip_method <- function(name, reason) {
   if (name %in% rain_methods) skipped_methods[[name]] <<- reason
 }
-clash <- intersect(c(gauge_names, names(other_rain_files)), built_names)
-if (length(clash) || anyDuplicated(c(gauge_names, names(other_rain_files)))) {
-  stop("Give each gauge and other series a name of its own, not one of ",
-       toString(built_names),
-       ".",
-       call. = FALSE)
-}
-if (length(setdiff(names(thiessen_weights), gauge_names))) {
-  in_use <- if (is.null(gauges$wiski_id)) {
-    gauge_names
-  } else {
-    sprintf("%s (WISKI ID %s)", gauge_names, gauges$wiski_id)
-  }
-  stop("thiessen_weights names gauges not in use: ",
-       toString(setdiff(names(thiessen_weights), gauge_names)),
-       ". Name each gauge by its ",
-       "WISKI ID or its name here. The gauges in use: ",
-       toString(in_use),
-       call. = FALSE)
-}
 
 # ---- Read the files and put them on one time step ---------------------------------------
 
 inputs <- c(stats::setNames(as.character(gauges$file), gauge_names), other_rain_files)
-missing_files <- inputs[!file.exists(here(inputs))]
-if (length(missing_files)) {
-  stop("Cannot find ", toString(here(missing_files)), ".", call. = FALSE)
-}
 say("Reading %d rain gauges, %d other series, the flow and the evaporation",
     length(gauge_names),
     length(other_rain_files))
-raw <- c(list(flow = read_hydro_series(here(flow_file)),
-              pe = read_hydro_series(here(pet_file))),
-         lapply(inputs, function(f) read_hydro_series(here(f))))
-
-from_t <- as.POSIXct(period_from, tz = "UTC")
-to_t <- as.POSIXct(period_to, tz = "UTC")
-if (is.na(from_t) || is.na(to_t) || from_t >= to_t) {
-  stop("period_from and period_to must be dates, the first before the second.",
-       call. = FALSE)
-}
-
 # Each series against the period: one that starts late or ends early is padded with gaps.
 # A day's slack at the start and two at the end, so a file that stops at 23:45 on the last day
-# is not flagged.
-for (n in names(raw)) {
-  span <- range(raw[[n]]$time[is.finite(raw[[n]]$value)])
-  if (span[1] > from_t + 86400 || span[2] < to_t - 2 * 86400) {
-    warning(sprintf(paste("%s covers %s to %s only, not the whole period %s to %s: the rest",
-                          "is gaps.%s"),
-                    n,
-                    format(span[1], "%Y-%m-%d"),
-                    format(span[2], "%Y-%m-%d"),
-                    period_from,
-                    period_to,
-                    if (n %in% gauge_names && !is.null(downloads)) {
-                      " Delete its file to download it again for the period."
-                    } else ""),
-            call. = FALSE)
-  }
-}
-
-# Every series on the same steps over the period (the end is the start of the last step), then
-# each in its own units: flow in m3/s, evaporation and rain in mm per step.
-grid <- do.call(align_series, c(raw, list(dt = step_hours,
-                                          start = from_t,
-                                          end = to_t - 3600 * step_hours)))
-flow <- convert_units(grid$flow, "auto", step_hours, "flow")
-pe <- fill_gaps(convert_units(grid$pe, "mm_per_step", step_hours, "pet"),
-                "interpolate",
-                grid$time,
-                "pe")
-as_rain <- function(n) convert_units(grid[[n]], "mm_per_step", step_hours, "rain")
-
+# is not flagged. Every series on the same steps over the period (the end is the start of the
+# last step), then each in its own units: flow in m3/s, evaporation and rain in mm per step.
 # G: the gauges' rain, one column per gauge, one row per step.
-G <- vapply(gauge_names, as_rain, numeric(length(grid$time)))
-if (is.null(dim(G))) G <- matrix(G, ncol = 1, dimnames = list(NULL, gauge_names))
+on_one_step <- pdmS7:::.rain_on_one_step(inputs, gauge_names, data_folder, flow_file,
+                                         pet_file, period_from, period_to, step_hours,
+                                         downloaded = !is.null(downloads))
+raw <- on_one_step$raw
+grid <- on_one_step$grid
+flow <- on_one_step$flow
+pe <- on_one_step$pe
+G <- on_one_step$G
+from_t <- as.POSIXct(period_from, tz = "UTC")
+to_t <- as.POSIXct(period_to, tz = "UTC")
+as_rain <- function(n) convert_units(grid[[n]], "mm_per_step", step_hours, "rain")
 
 # ---- The long-term average grid, and the gauges corrected to it ----------------------------
 
@@ -635,58 +454,21 @@ if (!is.null(lta_rain_file)) {
   if (!file.exists(here(lta_rain_file))) {
     stop("Cannot find ", here(lta_rain_file), ".", call. = FALSE)
   }
-  # Only the cells around the catchment and the gauges, with a 3 km margin.
-  lta <- read_lta_grid(here(lta_rain_file),
-                       extent = c(range(c(boundary$x, gauges$x)) + c(-3000, 3000),
-                                  range(c(boundary$y, gauges$y)) + c(-3000, 3000)))
-  # Each gauge's long-term average: the value of the grid cell it sits in.
-  lta_gauges <- stats::setNames(lta_at(lta, gauges$x, gauges$y), gauge_names)
-  if (anyNA(lta_gauges)) {
-    stop("The long-term average grid has no value at ",
-         toString(gauge_names[is.na(lta_gauges)]),
-         ".",
-         call. = FALSE)
-  }
+  # Only the cells around the catchment and the gauges, with a 3 km margin. Each gauge's
+  # long-term average: the value of the grid cell it sits in.
+  lta_read <- pdmS7:::.rain_lta_gauges(here(lta_rain_file), boundary, gauges, gauge_names)
+  lta <- lta_read$lta
+  lta_gauges <- lta_read$lta_gauges
 }
 
 if (!identical(lta_correction, "none")) {
   # Each gauge's average year over the long record: its rain over the steps it has, scaled to
   # a year by the share of the record those steps cover. Under 70% of the record is too little
   # to trust: that gauge is left as measured.
-  c_from <- as.POSIXct(correction_from, tz = "UTC")
-  c_to <- as.POSIXct(correction_to, tz = "UTC")
-  corrections <- do.call(rbind, lapply(gauge_names, function(n) {
-    # The gauge's whole file, read above, not only the period compared.
-    d <- raw[[n]]
-    k <- d$time >= c_from & d$time < c_to & is.finite(d$value)
-    step_h <- stats::median(as.numeric(diff(d$time), units = "hours"))
-    cover <- sum(k) * step_h / as.numeric(difftime(c_to, c_from, units = "hours"))
-    # 8766 hours: a year of 365.25 days.
-    mean_year <- if (cover > 0) sum(d$value[k]) / (sum(k) * step_h / 8766) else NA_real_
-    data.frame(gauge = n,
-               record_years = round(sum(k) * step_h / 8766, 1),
-               coverage = round(cover, 3),
-               mm_per_year = round(mean_year, 1),
-               lta_mm_per_year = round(lta_gauges[[n]], 1),
-               raw_factor = if (cover >= 0.7) lta_gauges[[n]] / mean_year else NA_real_)
-  }))
-  short <- corrections$gauge[is.na(corrections$raw_factor)]
-  if (length(short)) {
-    warning("Under 70% of the correction record for ",
-            toString(short),
-            ": left as measured.",
-            call. = FALSE)
-  }
-
-  # Relative: divided by the median factor, so the network keeps its level. Absolute: as is.
-  corrections$factor <- if (identical(lta_correction, "relative")) {
-    corrections$raw_factor / stats::median(corrections$raw_factor, na.rm = TRUE)
-  } else {
-    corrections$raw_factor
-  }
-  corrections$factor[is.na(corrections$factor)] <- 1
-  corrections$raw_factor <- round(corrections$raw_factor, 3)
-  corrections$factor <- round(corrections$factor, 3)
+  # The gauge's whole file, read above, not only the period compared. Relative: divided by the
+  # median factor, so the network keeps its level. Absolute: as is.
+  corrections <- pdmS7:::.rain_lta_corrections(raw, gauge_names, lta_gauges, correction_from,
+                                               correction_to, lta_correction)
   fwrite(corrections, file.path(output_folder, "lta_corrections.csv"))
   say("Gauges corrected to the long-term average (%s): %s",
       lta_correction,
@@ -701,67 +483,34 @@ if (!identical(lta_correction, "none")) {
 # A weighted average, renormalised over the gauges reporting at each step, as a weighting
 # method does when a gauge is missing: the weights of the missing gauges are shared among the
 # rest. A step with no weighted gauge reporting is missing.
-weighted_average <- function(w) {
-  full <- stats::setNames(rep(0, length(gauge_names)), gauge_names)
-  full[names(w)] <- w
-  reporting <- !is.na(G)
-  # At each step: the weight of the gauges reporting, and their weighted rain.
-  share <- as.numeric(reporting %*% full)
-  total <- as.numeric(ifelse(reporting, G, 0) %*% full)
-  out <- total / share
-  out[share <= 0] <- NA
-  out
-}
+weighted_average <- function(w) pdmS7:::.rain_weighted_average(G, w)
 
 # The grid over the catchment, for the multiquadric average and the Thiessen weights from the
 # geometry: each gauge's share of the cells inside the boundary that lie nearest to it.
 geometry_weights <- NULL
 if (!is.null(boundary) && have_positions) {
-  cells_x <- seq(min(boundary$x) - grid_spacing_m,
-                 max(boundary$x) + grid_spacing_m,
-                 by = grid_spacing_m)
-  cells_y <- seq(min(boundary$y) - grid_spacing_m,
-                 max(boundary$y) + grid_spacing_m,
-                 by = grid_spacing_m)
-  cell_grid <- list(x = cells_x, y = cells_y)
-  # TRUE for the cells whose centres fall inside the boundary.
-  mask <- catchment_mask(cells_x, cells_y, boundary)
-  inside_cells <- which(mask, arr.ind = TRUE)
-  cx <- cells_x[inside_cells[, 1]]
-  cy <- cells_y[inside_cells[, 2]]
-  # For each cell inside, the nearest gauge; each gauge's weight is its share of the cells.
-  nearest <- apply(outer(cx, gauges$x, `-`)^2 + outer(cy, gauges$y, `-`)^2, 1, which.min)
-  geometry_weights <- stats::setNames(tabulate(nearest, length(gauge_names)) / length(nearest),
-                                      gauge_names)
+  # TRUE for the cells whose centres fall inside the boundary; for each cell inside, the
+  # nearest gauge; each gauge's weight is its share of the cells.
+  cells <- pdmS7:::.rain_cell_grid(boundary, gauges, gauge_names, grid_spacing_m)
+  cells_x <- cells$cells_x
+  cells_y <- cells$cells_y
+  cell_grid <- cells$cell_grid
+  mask <- cells$mask
+  inside_cells <- cells$inside_cells
+  nearest <- cells$nearest
+  geometry_weights <- cells$weights
 }
 
 # With no Thiessen weights given, those from the geometry stand in.
-thiessen_source <- "given"
-if (!length(thiessen_weights) && !is.null(geometry_weights)) {
-  thiessen_weights <- geometry_weights[geometry_weights > 0]
-  thiessen_source <- "from the geometry"
-}
-
 # thiessen and equal use the gauges with a Thiessen weight; equal_all every gauge, built only
-# when some gauge has no weight (otherwise it would be the same as equal).
-inside <- names(thiessen_weights)[thiessen_weights > 0]
-weights <- list()
-if (length(inside)) {
-  weights$thiessen <- thiessen_weights
-  weights$equal <- stats::setNames(rep(1 / length(inside), length(inside)), inside)
-}
-if (length(setdiff(gauge_names, inside))) {
-  weights$equal_all <- stats::setNames(rep(1 / length(gauge_names), length(gauge_names)),
-                                       gauge_names)
-} else {
-  skip_method("equal_all", "every gauge has a Thiessen weight, so it would be the same as equal")
-}
-if (!length(inside)) {
-  skip_method("thiessen", "no Thiessen weights were given and there is no boundary to make them")
-  skip_method("equal", "no Thiessen weights were given and there is no boundary to make them")
-}
-# Only the averages asked for.
-weights <- weights[intersect(names(weights), rain_methods)]
+# when some gauge has no weight (otherwise it would be the same as equal). Only the averages
+# asked for.
+weight_sets <- pdmS7:::.rain_weight_sets(thiessen_weights, gauge_names, geometry_weights,
+                                         rain_methods)
+thiessen_weights <- weight_sets$thiessen_weights
+thiessen_source <- weight_sets$thiessen_source
+weights <- weight_sets$weights
+for (n in names(weight_sets$skipped)) skip_method(n, weight_sets$skipped[[n]])
 built <- lapply(weights, weighted_average)
 
 # Multiquadric: a smooth surface through every gauge, inside the catchment or near it, averaged
@@ -794,8 +543,7 @@ if (is.null(boundary)) {
                           method = "multiquadric")
     multiquadric_c <- fit$c
     if ("multiquadric" %in% rain_methods) {
-      built$multiquadric <- dry_or_missing
-      built$multiquadric[wet_steps] <- fit$rain
+      built$multiquadric <- pdmS7:::.rain_on_wet_steps(fit$rain, dry_or_missing, wet_steps)
     }
   }
 
@@ -807,8 +555,7 @@ if (is.null(boundary)) {
                               cell_grid,
                               mask,
                               method = "idw")
-    built$idw <- dry_or_missing
-    built$idw[wet_steps] <- fit_idw$rain
+    built$idw <- pdmS7:::.rain_on_wet_steps(fit_idw$rain, dry_or_missing, wet_steps)
   }
 
   # Block kriging: a variogram fitted once to the gauges' wet steps (rain relative to each
@@ -830,10 +577,8 @@ if (is.null(boundary)) {
                                 mask,
                                 method = "kriging",
                                 variogram = rain_variogram)
-        built$kriging <- dry_or_missing
-        built$kriging[wet_steps] <- fit_k$rain
-        built_se$kriging <- dry_or_missing
-        built_se$kriging[wet_steps] <- fit_k$se
+        built$kriging <- pdmS7:::.rain_on_wet_steps(fit_k$rain, dry_or_missing, wet_steps)
+        built_se$kriging <- pdmS7:::.rain_on_wet_steps(fit_k$se, dry_or_missing, wet_steps)
       }
     }
   }
@@ -848,14 +593,9 @@ if (is.null(boundary)) {
 # flat grid gives the plain multiquadric exactly.
 if (!is.null(lta)) {
   # The long-term average at every cell of the multiquadric's grid.
-  lta_cells <- matrix(lta_at(lta,
-                             rep(cells_x, length(cells_y)),
-                             rep(cells_y, each = length(cells_x))),
-                      length(cells_x))
-  if (anyNA(lta_cells[mask])) {
-    stop("The long-term average grid has no value for part of the catchment.", call. = FALSE)
-  }
-  lta_catchment <- mean(lta_cells[mask])
+  lta_grid_cells <- pdmS7:::.rain_lta_cells(lta, cells_x, cells_y, mask)
+  lta_cells <- lta_grid_cells$cells
+  lta_catchment <- lta_grid_cells$catchment
   if ("multiquadric_lta" %in% rain_methods) {
     say("Multiquadric scaled by the long-term average (catchment %.0f mm a year)",
         lta_catchment)
@@ -866,8 +606,8 @@ if (!is.null(lta)) {
                               cell_grid,
                               ifelse(mask, lta_cells, 0),
                               method = "multiquadric")
-    built$multiquadric_lta <- dry_or_missing
-    built$multiquadric_lta[wet_steps] <- fit_lta$rain
+    built$multiquadric_lta <- pdmS7:::.rain_on_wet_steps(fit_lta$rain, dry_or_missing,
+                                                         wet_steps)
     multiquadric_lta_c <- fit_lta$c
   }
   # Kriging with the long-term average as the drift: the gauges fitted around its pattern.
@@ -881,10 +621,8 @@ if (!is.null(lta)) {
                               variogram = rain_variogram,
                               drift = lta_cells,
                               drift_at_gauges = unname(lta_gauges))
-    built$ked_lta <- dry_or_missing
-    built$ked_lta[wet_steps] <- fit_ked$rain
-    built_se$ked_lta <- dry_or_missing
-    built_se$ked_lta[wet_steps] <- fit_ked$se
+    built$ked_lta <- pdmS7:::.rain_on_wet_steps(fit_ked$rain, dry_or_missing, wet_steps)
+    built_se$ked_lta <- pdmS7:::.rain_on_wet_steps(fit_ked$se, dry_or_missing, wet_steps)
   }
 } else {
   skip_method("multiquadric_lta", "it needs lta_rain_file, the long-term average grid")
@@ -907,16 +645,7 @@ h19_series <- NULL
 
 # Onto the record's steps: 15-minute radar summed into longer steps when step_hours is longer,
 # a step counting only when all its quarter hours are present.
-per_step <- 4 * step_hours
-onto_grid <- function(v, time) {
-  # The record step each radar step falls in, by the step's start time.
-  bucket <- floor(as.numeric(time) / (step_hours * 3600))
-  total <- tapply(v, bucket, function(x) if (sum(!is.na(x)) == per_step) sum(x) else NA)
-  out <- rep(NA_real_, length(grid$time))
-  k <- match(floor(as.numeric(grid$time) / (step_hours * 3600)), as.numeric(names(total)))
-  out[!is.na(k)] <- total[k[!is.na(k)]]
-  out
-}
+onto_grid <- function(v, time) pdmS7:::.rain_onto_grid(v, time, grid$time, step_hours)
 
 # The quick way: the catchment average from the team's processed yearly extracts.
 if (!is.null(radar_processed_folder)) {
@@ -940,25 +669,9 @@ if (!is.null(radar_folder)) {
   say("H19 radar")
   # Only the year folders of the record (and their month folders), not other folders beside
   # them; without year folders, the whole folder is searched.
-  span <- as.Date(range(grid$time))
-  year_dirs <- file.path(radar_folder,
-                         seq(as.integer(format(span[1] - 1, "%Y")),
-                             as.integer(format(span[2] + 1, "%Y"))))
-  year_dirs <- year_dirs[dir.exists(year_dirs)]
-  radar_files <- list.files(if (length(year_dirs)) year_dirs else radar_folder,
-                            pattern = radar_pattern,
-                            recursive = TRUE,
-                            full.names = TRUE)
-  if (!length(radar_files)) {
-    stop("No files matching ", radar_pattern, " in ", radar_folder, ".", call. = FALSE)
-  }
-
   # The files of the record's days, by the date at the start of each name, with a day either
   # side; a file whose name holds no date is kept.
-  file_day <- as.Date(substr(basename(radar_files), 1, 8), "%Y%m%d")
-  radar_files <- radar_files[is.na(file_day) | (file_day >= span[1] - 1 &
-                                                  file_day <= span[2] + 1)]
-  if (!length(radar_files)) stop("No H19 files fall within the record.", call. = FALSE)
+  radar_files <- pdmS7:::.rain_radar_files(radar_folder, radar_pattern, grid$time)
 
   # The layouts, from a file a month, bisecting to each change.
   radar_layouts <- h19_layouts(radar_files)
@@ -1024,50 +737,15 @@ if (!is.null(radar_folder)) {
     # With the layouts, the reader moves each file's times to the start of their step and puts
     # its values in mm per step, by that file's own layout.
     h <- h19_radar(radar_files, extent, layouts = radar_layouts)
-    in_catchment <- if (have_boundary) catchment_mask(h$grid$x, h$grid$y, boundary)
-
-    # The 3 x 3 cells around each gauge: a gauge and the cell it sits in rarely line up.
-    near <- if (have_positions) {
-      lapply(seq_len(nrow(gauges)), function(k) {
-        i <- which.min(abs(h$grid$x - gauges$x[k]))
-        j <- which.min(abs(h$grid$y - gauges$y[k]))
-        list(i = max(1, i - 1):min(length(h$grid$x), i + 1),
-             j = max(1, j - 1):min(length(h$grid$y), j + 1))
-      })
-    }
-
-    # The cell each gauge sits in, for the conditional merge.
-    gauge_cell <- if (have_positions) {
-      cbind(vapply(gauges$x, function(x) which.min(abs(h$grid$x - x)), integer(1)),
-            vapply(gauges$y, function(y) which.min(abs(h$grid$y - y)), integer(1)))
-    }
-    keep_cells <- have_boundary && have_positions
-    n_inside <- if (keep_cells) sum(in_catchment) else 0
-    cell_values <- if (keep_cells) {
-      matrix(NA_real_, length(h$time), n_inside + nrow(gauge_cell))
-    }
+    # The 3 x 3 cells around each gauge: a gauge and the cell it sits in rarely line up. The
+    # cell each gauge sits in, for the conditional merge. Every radar step: the catchment
+    # average and the radar over each gauge, with the cells kept for the conditional merge. A
+    # step missing more than a tenth of the catchment's cells is missing.
     say("  reading %d steps from %d files", length(h$time), length(radar_files))
-
-    # Every radar step: the catchment average and the radar over each gauge, with the cells
-    # kept for the conditional merge. A step missing more than a tenth of the catchment's cells
-    # is missing.
-    values <- t(vapply(seq_along(h$time), function(s) {
-      r <- h$radar(s)
-      r[r < 0] <- NA
-      if (keep_cells) cell_values[s, ] <<- c(r[in_catchment], r[gauge_cell])
-      catchment <- if (have_boundary) {
-        inside <- r[in_catchment]
-        if (mean(is.na(inside)) > 0.1) NA_real_ else mean(inside, na.rm = TRUE)
-      } else {
-        NA_real_
-      }
-      at_gauges <- if (have_positions) {
-        vapply(near, function(n) mean(r[n$i, n$j], na.rm = TRUE), numeric(1))
-      } else {
-        rep(NA_real_, length(gauge_names))
-      }
-      c(catchment, at_gauges)
-    }, numeric(1 + length(gauge_names))))
+    radar_read <- pdmS7:::.rain_radar_read(h, if (have_boundary) boundary,
+                                           if (have_positions) gauges, gauge_names)
+    values <- radar_read$values
+    keep_cells <- !is.null(radar_read$cells)
 
     # Files the reader could not use: their steps are missing, and they are listed.
     skipped <- h$skipped()
@@ -1083,14 +761,7 @@ if (!is.null(radar_folder)) {
     setnames(extract, c("time", "h19", paste0("radar_at_", gauge_names)))
     fwrite(extract[, time := format(time, "%Y-%m-%d %H:%M:%S", tz = "UTC")], cache)
     extract$time <- as.POSIXct(extract$time, tz = "UTC")
-    if (keep_cells) {
-      saveRDS(list(grid = h$grid,
-                   in_catchment = in_catchment,
-                   gauge_cell = gauge_cell,
-                   time = h$time,
-                   values = cell_values),
-              cells_file)
-    }
+    if (keep_cells) saveRDS(radar_read$cells, cells_file)
     writeLines(radar_files, cache_files)
   }
 
@@ -1100,15 +771,9 @@ if (!is.null(radar_folder)) {
   if (conditional) {
     merge_file <- file.path(output_folder, "radar_merge.csv")
     merge_key_file <- file.path(output_folder, "radar_merge_key.txt")
-    merge_key <- paste(c(gauge_names,
-                         format(gauges$x, nsmall = 1),
-                         format(gauges$y, nsmall = 1),
-                         format(colSums(G, na.rm = TRUE), digits = 12),
-                         colSums(is.na(G)),
-                         format(multiquadric_c, digits = 12),
-                         format(range(grid$time)),
-                         readLines(cache_files)),
-                       collapse = "|")
+    merge_key <- pdmS7:::.rain_merge_key(gauge_names, gauges, G,
+                                         format(multiquadric_c, digits = 12), grid$time,
+                                         readLines(cache_files))
     reuse <- file.exists(merge_file) && file.exists(merge_key_file) &&
       identical(paste(readLines(merge_key_file), collapse = "|"), merge_key)
     if (reuse) {
@@ -1117,31 +782,10 @@ if (!is.null(radar_folder)) {
       merged$time <- as.POSIXct(merged$time, tz = "UTC")
     } else {
       say("  conditional merge of the gauges and the radar")
-      kept <- readRDS(cells_file)
-      n_inside <- sum(kept$in_catchment)
-      gauge_row <- match(as.numeric(kept$time), as.numeric(grid$time))
       # One step's merge: missing without the gauges, or with radar missing over the catchment
       # or at a gauge; 0 when gauges and radar are all dry.
-      merge_step <- function(s) {
-        g <- if (is.na(gauge_row[s])) rep(NA_real_, length(gauge_names)) else G[gauge_row[s], ]
-        inside <- kept$values[s, seq_len(n_inside)]
-        at_gauge <- kept$values[s, n_inside + seq_len(nrow(kept$gauge_cell))]
-        if (all(is.na(g)) || anyNA(inside) || anyNA(at_gauge)) return(NA_real_)
-        if (all(g <= 0, na.rm = TRUE) && all(inside <= 0) && all(at_gauge <= 0)) return(0)
-        # The step's field, back on the radar's grid: the cells kept, the rest unused.
-        r <- matrix(NA_real_, length(kept$grid$x), length(kept$grid$y))
-        r[kept$in_catchment] <- inside
-        r[kept$gauge_cell] <- at_gauge
-        merge_rainfall(located,
-                       matrix(g, nrow = 1),
-                       kept$grid,
-                       kept$in_catchment,
-                       radar = function(t) r,
-                       method = "conditional",
-                       c = multiquadric_c)$rain
-      }
-      merged <- data.table(time = kept$time,
-                           h19_multiquadric = vapply(seq_along(kept$time), merge_step, 0))
+      merged <- pdmS7:::.rain_conditional_merge(readRDS(cells_file), G, grid$time, located,
+                                                multiquadric_c)
       fwrite(merged[, .(time = format(time, "%Y-%m-%d %H:%M:%S", tz = "UTC"),
                         h19_multiquadric)],
              merge_file)
@@ -1156,16 +800,10 @@ if (!is.null(radar_folder)) {
   if (want_ked) {
     ked_file <- file.path(output_folder, "radar_ked.csv")
     ked_key_file <- file.path(output_folder, "radar_ked_key.txt")
-    ked_key <- paste(c(gauge_names,
-                       format(gauges$x, nsmall = 1),
-                       format(gauges$y, nsmall = 1),
-                       format(colSums(G, na.rm = TRUE), digits = 12),
-                       colSums(is.na(G)),
-                       format(unlist(rain_variogram[c("nugget", "partial_sill", "range")]),
-                              digits = 12),
-                       format(range(grid$time)),
-                       readLines(cache_files)),
-                     collapse = "|")
+    ked_key <- pdmS7:::.rain_merge_key(
+      gauge_names, gauges, G,
+      format(unlist(rain_variogram[c("nugget", "partial_sill", "range")]), digits = 12),
+      grid$time, readLines(cache_files))
     reuse_ked <- file.exists(ked_file) && file.exists(ked_key_file) &&
       identical(paste(readLines(ked_key_file), collapse = "|"), ked_key)
     if (reuse_ked) {
@@ -1174,35 +812,8 @@ if (!is.null(radar_folder)) {
       ked$time <- as.POSIXct(ked$time, tz = "UTC")
     } else {
       say("  kriging of the gauges with the radar as the drift")
-      kept <- readRDS(cells_file)
-      n_inside <- sum(kept$in_catchment)
-      n_cell <- nrow(kept$gauge_cell)
-      gauge_row <- match(as.numeric(kept$time), as.numeric(grid$time))
-      g_at <- G[gauge_row, , drop = FALSE]
       # A step needs the radar in every cell kept; with that, a step with every gauge dry is 0.
-      radar_whole <- !apply(is.na(kept$values), 1, any)
-      wet <- which(radar_whole & rowSums(g_at > 0, na.rm = TRUE) > 0)
-      ked_rain <- ifelse(radar_whole & rowSums(!is.na(g_at)) > 0, 0, NA_real_)
-      ked_se <- ked_rain
-      if (length(wet)) {
-        # The step's radar, back on the radar's grid: the cells kept, the rest unused.
-        radar_drift <- function(t) {
-          r <- matrix(NA_real_, length(kept$grid$x), length(kept$grid$y))
-          r[kept$in_catchment] <- kept$values[wet[t], seq_len(n_inside)]
-          r[kept$gauge_cell] <- kept$values[wet[t], n_inside + seq_len(n_cell)]
-          r
-        }
-        fit_kh <- merge_rainfall(located,
-                                 g_at[wet, , drop = FALSE],
-                                 kept$grid,
-                                 kept$in_catchment,
-                                 method = "ked",
-                                 variogram = rain_variogram,
-                                 drift = radar_drift)
-        ked_rain[wet] <- fit_kh$rain
-        ked_se[wet] <- fit_kh$se
-      }
-      ked <- data.table(time = kept$time, h19_ked = ked_rain, h19_ked_se = ked_se)
+      ked <- pdmS7:::.rain_ked_merge(readRDS(cells_file), G, grid$time, located, rain_variogram)
       fwrite(ked[, .(time = format(time, "%Y-%m-%d %H:%M:%S", tz = "UTC"),
                      h19_ked, h19_ked_se)],
              ked_file)
@@ -1237,17 +848,10 @@ if (!is.null(h19_series) && "h19" %in% rain_methods) built$h19 <- h19_series
 # the factor is held within 0.2 to 5, so one day's mismatch cannot wipe out or blow up a storm.
 if ("h19_bias" %in% rain_methods && !is.null(h19_series) && !is.null(radar_at_gauges)) {
   say("H19 with a daily mean-field bias correction")
-  bias_day <- as.Date(grid$time)
-  both <- !is.na(G) & !is.na(radar_at_gauges)
-  gauge_day <- tapply(rowSums(ifelse(both, G, 0)), bias_day, sum)
-  radar_day <- tapply(rowSums(ifelse(both, radar_at_gauges, 0)), bias_day, sum)
-  factor_day <- ifelse(radar_day >= 1, pmin(pmax(gauge_day / radar_day, 0.2), 5), 1)
-  radar_bias <- data.frame(day = names(factor_day),
-                           gauges_mm = round(as.numeric(gauge_day), 2),
-                           radar_mm = round(as.numeric(radar_day), 2),
-                           factor = round(as.numeric(factor_day), 3))
+  bias <- pdmS7:::.rain_bias_corrected(h19_series, G, radar_at_gauges, grid$time)
+  radar_bias <- bias$table
   fwrite(radar_bias, file.path(output_folder, "radar_bias_factors.csv"))
-  built$h19_bias <- h19_series * as.numeric(factor_day[as.character(bias_day)])
+  built$h19_bias <- bias$series
 }
 
 # The radar scaled to the gauges by a fixed factor for each month: the gauges' total over the
@@ -1259,28 +863,10 @@ if ("h19_bias" %in% rain_methods && !is.null(h19_series) && !is.null(radar_at_ga
 season_factors <- NULL
 factor_test <- NULL
 if ("h19_season" %in% rain_methods && !is.null(h19_series)) {
-  steps_a_day <- 24 / step_hours
-  day_of <- as.Date(grid$time)
-  daily_total <- function(v) {
-    total <- tapply(v, day_of, function(x) if (sum(!is.na(x)) == steps_a_day) sum(x) else NA)
-    stats::setNames(as.numeric(total), names(total))
-  }
-  day_pairs <- function(gauge_rain, radar_rain) {
-    g <- daily_total(gauge_rain)
-    r <- daily_total(radar_rain)
-    ok <- is.finite(g) & is.finite(r) & g >= 1 & r >= 1
-    data.frame(date = as.Date(names(g)[ok]),
-               month = as.integer(format(as.Date(names(g)[ok]), "%m")),
-               gauge_mm = g[ok],
-               radar_mm = r[ok])
-  }
-  gauge_average <- intersect(c("multiquadric", "thiessen", "idw", "kriging", "equal"),
-                             names(built))[1]
-  factor_pairs <- if (!is.null(radar_at_gauges)) {
-    do.call(rbind, lapply(gauge_names, function(n) day_pairs(G[, n], radar_at_gauges[, n])))
-  } else if (!is.na(gauge_average)) {
-    day_pairs(built[[gauge_average]], h19_series)
-  }
+  pairing <- pdmS7:::.rain_factor_pairs(G, radar_at_gauges, gauge_names, built, h19_series,
+                                        grid$time, step_hours)
+  factor_pairs <- pairing$pairs
+  gauge_average <- pairing$gauge_average
   if (!is.null(factor_pairs) && nrow(factor_pairs)) {
     say("H19 scaled to the gauges month by month")
     season_factors <- radar_season_factors(factor_pairs)
@@ -2448,17 +2034,10 @@ if (is.null(stage_file) && !is.null(flow_station_wiski)) {
 # The gaugings and the ratings: a file name in data_folder, a data frame as exported, or one
 # reach.rate has already read (it has the columns reach.rate gives).
 read_or_take <- function(x, read, made_by_read) {
-  if (!is.data.frame(x)) return(read(here(x)))
-  if (all(made_by_read %in% names(x))) x else read(x)
+  pdmS7:::.rain_read_or_take(x, read, made_by_read, data_folder)
 }
-record_skip <- if (is.null(stage_file)) {
-  "neither stage_file nor flow_station_wiski was given"
-} else if (step_hours != 0.25) {
-  paste("it needs 15-minute data: flow averaged over a longer step is not the rating's flow at",
-        "the step's mean stage")
-} else if (!requireNamespace("reach.rate", quietly = TRUE)) {
-  "it needs the reach.rate package: remotes::install_github(\"JonPayneEA/reach.rate\")"
-}
+record_skip <- pdmS7:::.rain_record_skip(stage_file, step_hours,
+                                         requireNamespace("reach.rate", quietly = TRUE))
 if (is.null(record_skip)) {
   stage_path <- here(stage_file)
   if (!file.exists(stage_path) && !is.null(flow_station_wiski)) {
@@ -2469,34 +2048,18 @@ if (is.null(record_skip)) {
     }
     # The station's 15-minute level measure, the qualified one first; a year at a time, each
     # request after a pause, as the EA asks.
-    Sys.sleep(1)
-    found <- as.data.frame(reach.io::find_stations(wiski_ids = as.character(flow_station_wiski)))
-    level <- found[found$parameter %in% "level" & found$period %in% "15min", ]
-    level <- level[order(!grepl("qualified$", level$measure_notation)), ]
-    if (!nrow(level)) {
-      stop("No 15-minute level at WISKI ID ", flow_station_wiski, ".", call. = FALSE)
-    }
-    chunks <- reach.io::make_date_chunks(period_from, period_to)
-    say("  downloading stage at %s: %d year%s",
-        flow_station_wiski,
-        nrow(chunks),
-        if (nrow(chunks) == 1) "" else "s")
-    readings <- data.table::rbindlist(lapply(seq_len(nrow(chunks)), function(k) {
-      Sys.sleep(1)
-      reach.io::fetch_readings(level$measure_notation[1],
-                               chunks$chunk_from[k],
-                               chunks$chunk_to[k])
-    }), fill = TRUE)
-    if (!nrow(readings)) {
-      stop("No stage readings for ", flow_station_wiski, " in the dates asked.", call. = FALSE)
-    }
-    quality <- if ("quality" %in% names(readings)) readings$quality else NA_character_
-    value <- as.numeric(readings$value)
-    value[quality %in% "Missing"] <- NA
-    fwrite(data.table(time = format(readings$dateTime, "%Y-%m-%d %H:%M:%S", tz = "UTC"),
-                      value = value,
-                      quality = quality),
-           stage_path)
+    pdmS7:::.rain_download_stage(
+      flow_station_wiski, stage_path, period_from, period_to,
+      find = function(id) {
+        Sys.sleep(1)
+        reach.io::find_stations(wiski_ids = id)
+      },
+      chunks = reach.io::make_date_chunks,
+      fetch = function(measure, from, to) {
+        Sys.sleep(1)
+        reach.io::fetch_readings(measure, from, to)
+      },
+      say = say)
   }
   if (!file.exists(stage_path)) {
     stop("Cannot find ", stage_path, ". Set flow_station_wiski to download it.", call. = FALSE)
@@ -2509,13 +2072,7 @@ if (is.null(record_skip)) {
     gaugings <- read_or_take(gaugings_file,
                              function(x) reach.rate::read_gaugings(x, quiet = TRUE),
                              c("stage_m", "discharge_cms", "station_id"))
-    if (!is.null(gauging_station_id)) {
-      gaugings <- gaugings[gaugings$station_id %in% gauging_station_id, ]
-    }
-    gaugings <- gaugings[is.finite(gaugings$stage_m) & is.finite(gaugings$discharge_cms), ]
-    if (!nrow(gaugings)) {
-      stop("No gaugings with a stage and a flow in gaugings_file.", call. = FALSE)
-    }
+    gaugings <- pdmS7:::.rain_gaugings(gaugings, gauging_station_id)
   }
   top_stage <- if (!is.null(top_stage_m)) {
     top_stage_m
@@ -2538,8 +2095,7 @@ if (is.null(record_skip)) {
       stop("None of the station's ratings in ratings_file could be built.", call. = FALSE)
     }
     if (!is.null(gaugings)) {
-      starts <- tapply(as.numeric(limbs$start_date), limbs$rating_key, max, na.rm = TRUE)
-      in_force <- intersect(names(sort(starts, decreasing = TRUE)), names(ratings$tables))[1]
+      in_force <- pdmS7:::.rain_in_force(limbs, ratings$tables)
       compared <- reach.rate::compare_gaugings_to_rating(ratings$tables[[in_force]], gaugings)
       gaugings_vs_rating <- as.data.frame(compared$limbs)
       gaugings_vs_rating$rating <- in_force
@@ -2737,75 +2293,27 @@ if (is.null(candidate_skip)) {
   # Neither has stage error in it, so it is a lower bound.
   lims <- NULL
   if (candidate_boot > 0) {
-    quietly <- function(x) {
-      withCallingHandlers(logger::with_log_threshold(x, threshold = logger::WARN),
-                          warning = function(w) invokeRestart("muffleWarning"))
-    }
-    gauged <- range(gaugings$stage_m)
-    h_all <- if (!is.null(stage)) {
-      round(stage[is.finite(stage)], 3)
-    } else {
-      seq(gauged[1], gauged[2], by = 0.01)
-    }
-    steps_at <- table(h_all)
-    hs <- as.numeric(names(steps_at))
-    n_at <- as.numeric(steps_at)
-    if (has_e2) {
-      uncertainty <- withCallingHandlers(
-        tryCatch(
-          logger::with_log_threshold(
-            reach.rate::rating_uncertainty(candidate,
-                                           stage = hs,
-                                           n_draws = max(candidate_boot, 100),
-                                           gauging_uncertainty = gauging_uncertainty,
-                                           group_by = gauging_group,
-                                           seed = 1),
-            threshold = logger::WARN),
-          error = function(e) {
-            candidate_note <<- c(candidate_note,
-                                 paste("The candidate's band could not be made:",
-                                       conditionMessage(e)))
-            NULL
-          }),
-        warning = note_warning)
-      if (!is.null(uncertainty)) {
-        bands_all <- reach.rate::uncertainty_bands(uncertainty)
-        sources_done <- as.data.frame(uncertainty@assessed)
-        fwrite(bands_all, file.path(candidate_folder, "candidate_uncertainty.csv"))
-        fwrite(sources_done, file.path(candidate_folder, "candidate_uncertainty_sources.csv"))
-        done <- function(src) isTRUE(sources_done$assessed[sources_done$source == src])
-        band_source <- if (done("combined")) "combined" else if (done("sampling")) "sampling"
-        for (src in c("gauging", "combined")) {
-          if (src %in% sources_done$source && !done(src)) {
-            candidate_note <- c(candidate_note,
-                                sprintf("The %s band: %s", src,
-                                        sources_done$reason[sources_done$source == src]))
-          }
-        }
-        if (!is.null(band_source)) {
-          bb <- bands_all[bands_all$source == band_source, ]
-          k <- match(hs, bb$stage_m)
-          lims <- data.frame(lower = bb$lower[k], median = bb$median[k], upper = bb$upper[k])
-        }
-        # Other reasonable structures, over the gauged range: a range, not an interval.
-        sr <- bands_all[bands_all$source == "structure" & bands_all$support == "observed", ]
-        if (nrow(sr)) {
-          structure_range <- c(min(sr$min / sr$rating_cms - 1), max(sr$max / sr$rating_cms - 1))
-        }
-      }
-    } else {
-      boot <- tryCatch(reach.rate::rating_bootstrap(candidate), error = function(e) NULL)
-      if (!is.null(boot) && nrow(boot)) {
-        iv <- quietly(reach.rate::apply_rating_interval(data.frame(stage = hs), boot))
-        lims <- data.frame(lower = iv$discharge_lower,
-                           median = iv$discharge_median,
-                           upper = iv$discharge_upper)
-        band_source <- "sampling (bootstrap)"
-        candidate_note <- c(candidate_note,
-                            paste("This reach.rate has no rating_uncertainty(): the band is the",
-                                  "bootstrap's, sampling only. Update reach.rate for the band",
-                                  "with shared gauging error and the structural range."))
-      }
+    quietly <- pdmS7:::.rain_quietly
+    # With reach.rate's rating_uncertainty(), the combined band where the shared gauging error
+    # is given, else sampling, and the range of other reasonable structures (a range, not an
+    # interval); otherwise the bootstrap's band, sampling only.
+    candidate_band <- pdmS7:::.rain_candidate_band(
+      candidate, stage, gaugings, has_e2, candidate_boot, gauging_uncertainty, gauging_group,
+      rr = list(rating_uncertainty = if (has_e2) reach.rate::rating_uncertainty,
+                uncertainty_bands = if (has_e2) reach.rate::uncertainty_bands,
+                rating_bootstrap = reach.rate::rating_bootstrap,
+                apply_rating_interval = reach.rate::apply_rating_interval))
+    candidate_note <- c(candidate_note, candidate_band$notes)
+    hs <- candidate_band$hs
+    n_at <- candidate_band$n_at
+    gauged <- candidate_band$gauged
+    lims <- candidate_band$lims
+    band_source <- candidate_band$band_source
+    structure_range <- candidate_band$structure_range
+    if (!is.null(candidate_band$bands_all)) {
+      fwrite(candidate_band$bands_all, file.path(candidate_folder, "candidate_uncertainty.csv"))
+      fwrite(candidate_band$sources_done,
+             file.path(candidate_folder, "candidate_uncertainty_sources.csv"))
     }
   }
   band_label <- pdmS7:::.rain_band_label(band_source, gauging_uncertainty)
