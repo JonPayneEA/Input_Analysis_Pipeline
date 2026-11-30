@@ -8,7 +8,9 @@
 # Flode Module: standalone; target reach.hydro
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
-# Modified:     2026-11-29 - the mask, tolerance and decisions from scoring_inputs()
+# Modified:     2026-11-30 - a warning threshold never crossed in validation no longer
+#               stops the lead-time step
+#               2026-11-29 - the mask, tolerance and decisions from scoring_inputs()
 #               2026-11-29 - the Bayesian calibration with the mask
 #               2026-11-29 - the stress tests scored with the mask and the peak tolerance
 #               2026-11-29 - choices: auto; the rainfall factor from the rain comparison;
@@ -892,8 +894,10 @@ crossings <- do.call(rbind, lapply(names(levels), function(n) {
   above <- flow >= levels[[n]] & in_val
   above[is.na(above)] <- FALSE
   up <- which(above & !c(FALSE, utils::head(above, -1)))
+  # Not crossed at all: none. Indexing an empty vector by TRUE would give one NA.
+  if (!length(up)) return(NULL)
   up <- up[c(TRUE, diff(up) > 24 / dt)]
-  if (length(up)) data.frame(threshold = n, level = levels[[n]], row = up)
+  data.frame(threshold = n, level = levels[[n]], row = up)
 }))
 lead_times <- NULL
 if (!is.null(crossings) && nrow(crossings)) {
