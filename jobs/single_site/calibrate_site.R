@@ -8,7 +8,8 @@
 # Flode Module: standalone; target reach.hydro
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
-# Modified:     2026-11-29 - the Bayesian calibration with the mask
+# Modified:     2026-11-29 - the mask, tolerance and decisions from scoring_inputs()
+#               2026-11-29 - the Bayesian calibration with the mask
 #               2026-11-29 - the stress tests scored with the mask and the peak tolerance
 #               2026-11-29 - choices: auto; the rainfall factor from the rain comparison;
 #               every automatic choice recorded and the run's review list written
@@ -74,7 +75,7 @@ suppressPackageStartupMessages({
   library(pdmS7)
   library(data.table)
 })
-stopifnot(utils::packageVersion("pdmS7") >= "0.65.0")
+stopifnot(utils::packageVersion("pdmS7") >= "0.66.0")
 `%||%` <- function(x, y) if (is.null(x)) y else x
 say <- function(...) cat(sprintf(...), "\n", sep = "")
 listed <- function(x) if (length(x)) paste(x, collapse = ", ") else "none"
@@ -554,23 +555,16 @@ if (dir.exists(project)) {
 # flows known to be wrong, never the high ones; and, where the forecasts need true flow, the
 # rating's band. Both are registered with the data, so every search in the project scores alike
 # and the calibration log records them.
-mask_periods <- rbind(s$mask_periods, s$calibration_inputs$mask)
+# scoring_inputs() builds them, and the choices this run made for itself (recorded with the
+# data for review_calibration()), as calibrate_batch() does for each basin.
 flow_quality <- attr(raw$flow, "quality")
-if (length(s$mask_quality) && is.null(flow_quality)) {
-  stop("mask_quality needs a quality column in the flow file, and ", basename(s$flow),
-       " has none.", call. = FALSE)
-}
-in_calibration <- grid$time >= as.POSIXct(calibration[1], tz = "UTC") &
-  grid$time <= as.POSIXct(calibration[2], tz = "UTC")
-cal_mask <- calibration_mask(grid$time, periods = mask_periods,
-                             quality = if (!is.null(flow_quality)) {
-                               flow_quality[match(grid$time, raw$flow$time)]
-                             },
-                             mask_quality = s$mask_quality, within = in_calibration)
-peak_tolerance <- if (s$peak_tolerance_factor > 0) {
-  list(band = s[["rating_band"]], factor = s$peak_tolerance_factor, cap = s$peak_tolerance_cap,
-       source = s$rating_band_source, reason = s$peak_tolerance_reason)
-}
+scoring <- scoring_inputs(s, grid$time, calibration,
+                          quality = if (!is.null(flow_quality)) {
+                            flow_quality[match(grid$time, raw$flow$time)]
+                          })
+cal_mask <- scoring$mask
+peak_tolerance <- scoring$peak_tolerance
+decisions <- scoring$decisions
 fwrite(data.frame(cal_mask$masked), file.path(d4, "calibration_mask.csv"))
 say("   Left out of the scores: %.1f%% of the calibration window%s", 100 * cal_mask$share,
     if (nrow(cal_mask$masked)) paste0(" (", paste(cal_mask$masked$reason, collapse = "; "), ")")
@@ -593,33 +587,6 @@ note("## What calibration left out, and how it scored the peaks", "",
                ""
              }),
      "")
-# The choices this run made for itself, recorded with the data for review_calibration(): what
-# was chosen, why, whether a person should look, and the setting that overrides it.
-decisions <- list(
-  list(name = "rainfall factor",
-       chosen = if (is.null(s$rainfall_factor)) "fixed at 1" else
-         sprintf("searched over %.3f to %.3f", s$rainfall_factor[1], s$rainfall_factor[2]),
-       reason = s$rainfall_factor_reason, review = s$rainfall_factor_review,
-       setting = "rainfall_factor"),
-  list(name = "peak tolerance",
-       chosen = if (s$peak_tolerance_factor > 0) {
-         sprintf("%g times the rating's band", s$peak_tolerance_factor)
-       } else {
-         "none"
-       },
-       reason = s$peak_tolerance_reason, review = FALSE, setting = "peak_tolerance"),
-  list(name = "mask",
-       chosen = sprintf("%.1f%% of the calibration window left out", 100 * cal_mask$share),
-       reason = if (nrow(cal_mask$masked)) paste(cal_mask$masked$reason, collapse = "; ") else
-         "nothing known to be wrong",
-       review = cal_mask$share > 0.25, setting = "mask_periods, mask_quality"),
-  list(name = "choices", chosen = s$choices,
-       reason = if (identical(s$choices, "auto")) {
-         "every automatic choice taken where the settings leave it unset"
-       } else {
-         "each setting at its own default"
-       },
-       review = FALSE, setting = "choices"))
 calibrate_project(project, forcing, flow, area, calibration, validation, structure = start,
                   mask = cal_mask, peak_tolerance = peak_tolerance, decisions = decisions,
                   stages = stages, recommend = plan$recommend, overrides = overrides,
