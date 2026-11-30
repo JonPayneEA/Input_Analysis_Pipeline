@@ -353,8 +353,9 @@ balance fails, it gives the catchment area that would close the gap, to show a b
 wrong or groundwater crossing it. It counts the flow file's quality codes by flow band and
 water year, to show flags gathered at the peaks. Given a temperature file
 (`temperature_file`), it sets the PET against Oudin's estimate from the temperature, to show
-a PET too high, too low or with the wrong seasons. Its analysis is in the package now, so it
-needs pdmS7 0.68.0 or later, and sf;
+a PET too high, too low or with the wrong seasons. The script is a thin wrapper round
+pdmS7's `compare_rain(settings)`, which can also be called on its own; it needs pdmS7 0.69.0
+or later, and sf;
 reach.rate to check the flow record from stage.
 
 `jobs/single_site/check_h19.R`, a copy of pdmS7's `inst/scripts/check_h19.R`, looks at H19 on
