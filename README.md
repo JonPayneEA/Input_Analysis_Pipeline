@@ -296,8 +296,8 @@ and its tests live in pdmS7. It runs in RStudio on a desktop, not on a cluster: 
 the data checks and waits for the trainee to read them.
 
 Its stress tests are scored as the calibration was, with its mask and peak tolerance, and raw
-beside them; its Bayesian calibration leaves the masked flow out too. It needs pdmS7 0.65.0 or
-later. Set up a folder for the site, or a practice one with made-up
+beside them; its Bayesian calibration leaves the masked flow out too. Its review lists the rain
+comparison's warnings. It needs pdmS7 0.66.0 or later. Set up a folder for the site, or a practice one with made-up
 data that is ready to run, then run the starter from this repository:
 
 ```r
