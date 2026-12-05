@@ -58,6 +58,13 @@ output: "."                      # where the modules go: "." beside this file, a
                                  # catchment's folder; or a folder of their own
 stop_after_checks: true          # true: check the data, write the summary, and stop
 
+# Who calibrates. auto: calibrate_site() searches and proposes the candidate. manual: it
+# registers the data and stops, ready for calibration_app() on this folder, where each trial is
+# logged with its reasoning. both: the search, then the app to refine the candidate. Either way
+# the trials go in the one log, 4_calibration/project; run calibrate_site() again after the app
+# to validate the candidate and bring 4_calibration up to date.
+calibration_mode: auto
+
 # How hard to search. quick: about 20 minutes on 15-minute data, for a first look.
 # standard: an hour or two, with the checks most people want. thorough: several hours, adds
 # the stress tests.

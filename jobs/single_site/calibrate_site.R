@@ -7,7 +7,9 @@
 # Flode Module: standalone; target reach.hydro
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
-# Modified:     2026-12-05 - the four steps are the functions check_record(),
+# Modified:     2026-12-05 - with calibration_mode: manual it stops after registering the
+#               data, for calibration_app(); run again once a candidate is proposed
+#               2026-12-05 - the four steps are the functions check_record(),
 #               calibrate_site(), diagnose_site() and input_uncertainty(), each writing its
 #               module (3_checks to 6_uncertainty) with a report; the script only calls them
 #               2026-11-30 - a warning threshold never crossed in validation no longer
@@ -20,7 +22,7 @@
 # Outputs:      In the folder output: names (by default the settings file's own): 3_checks,
 #               4_calibration (with the calibration project), 5_diagnostics and 6_uncertainty,
 #               each with report.html, summary.md, handoff.yml, tables/ and plots/
-# Dependencies: pdmS7 (0.74.0 or later)
+# Dependencies: pdmS7 (0.74.1 or later)
 # ============================================================ #
 #
 # How to run it
@@ -46,6 +48,8 @@
 #                        its rain; how the river drains in dry weather; with single gauges,
 #                        which one the river answers to
 #   (the first run stops here: read the report, then set stop_after_checks: false)
+#   (with calibration_mode: manual, calibrate_site() registers the data and stops: calibrate
+#   by hand in calibration_app(), propose a candidate, then run the script again)
 #   calibrate_site()     4_calibration: the structure chosen on the record, then a staged
 #                        search: water balance and slow stores first, then the fast response,
 #                        a polish that weighs high and low flows fairly, and the largest floods
@@ -59,7 +63,7 @@
 #                        errors; with effort thorough, a band from parameter uncertainty
 
 suppressPackageStartupMessages(library(pdmS7))
-stopifnot(utils::packageVersion("pdmS7") >= "0.74.0")
+stopifnot(utils::packageVersion("pdmS7") >= "0.74.1")
 
 # Settings already in the session, from settings <- read_site_settings("my_site.yml"), are
 # used, checked again in case they were changed. Otherwise the file named on the command
@@ -86,10 +90,15 @@ if (settings$stop_after_checks) {
           "script again to calibrate.")
 } else {
   calibration <- calibrate_site(settings)
-  diagnostics <- diagnose_site(settings)
-  uncertainty <- input_uncertainty(settings)
-  message("Done. Read the reports in ", settings$output, ": 3_checks, 4_calibration, ",
+  if (is.null(calibration$model)) {
+    message("No candidate yet. Calibrate by hand in calibration_app(\"", settings$home,
+            "\"), propose the best run as the candidate, then run the script again.")
+  } else {
+    diagnostics <- diagnose_site(settings)
+    uncertainty <- input_uncertainty(settings)
+    message("Done. Read the reports in ", settings$output, ": 3_checks, 4_calibration, ",
           "5_diagnostics and 6_uncertainty. The results are also in this session: checks, ",
           "calibration, diagnostics and uncertainty; for example ",
           "plot(diagnostics$series, type = \"hydrograph\", period = \"validation\").")
+  }
 }
