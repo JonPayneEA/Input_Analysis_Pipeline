@@ -13,8 +13,10 @@
 #        source(system.file("scripts", "calibrate_site.R", package = "pdmS7"))
 #      Any setting can be changed in R before running, e.g. settings$effort <- "quick".
 #   4. The first run stops after checking the data (stop_after_checks: true). Read
-#      summary.md in the output folder, then set stop_after_checks: false (in this file, or
-#      settings$stop_after_checks <- FALSE in R) and run again.
+#      3_checks/report.html, then set stop_after_checks: false (in this file, or
+#      settings$stop_after_checks <- FALSE in R) and run again. The script calls
+#      check_record(), calibrate_site(), diagnose_site() and input_uncertainty(), each of
+#      which can be run alone on this file.
 #
 # Paths can be absolute, or relative to the folder this file is in.
 # Lines starting with # are comments and are ignored.
@@ -52,7 +54,8 @@ validation: ["2019-10-01", "2024-09-30 23:45"]
 
 # ---- 2. Optional: change these once you have a first result -----------------------------
 
-output: output                   # where results are written; a new folder each version
+output: "."                      # where the modules go: "." beside this file, as in a
+                                 # catchment's folder; or a folder of their own
 stop_after_checks: true          # true: check the data, write the summary, and stop
 
 # How hard to search. quick: about 20 minutes on 15-minute data, for a first look.

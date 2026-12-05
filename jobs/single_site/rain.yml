@@ -149,9 +149,8 @@ other_rain:
 
 # Where the balance fails: the rating's part of a water balance that does not close. The
 # rating is reviewed in its own module, review_rating(), from rating.yml beside this file; the
-# balance here reads what it found in 2_rating/handoff.yml. rain.yml still takes the rating's
-# settings (stage_file, gaugings_file, ratings_file and the rest) until pdmS7 0.74.0, and then
-# reviews the rating into 2_rating itself, with a message.
+# balance here reads what it found in 2_rating/handoff.yml. Since pdmS7 0.74.0 the rating's
+# settings (stage_file, gaugings_file, ratings_file and the rest) go only in rating.yml.
 
 # The events. Their windows come from DMCA-ESR's response time; in a catchment fed by
 # groundwater that can run to days, and windows that long count later rain against each event.

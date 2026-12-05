@@ -297,7 +297,8 @@ the data checks and waits for the trainee to read them.
 
 Its stress tests are scored as the calibration was, with its mask and peak tolerance, and raw
 beside them; its Bayesian calibration leaves the masked flow out too. Its review lists the rain
-comparison's warnings. It needs pdmS7 0.66.0 or later. Set up a folder for the site, or a practice one with made-up
+comparison's warnings. It needs pdmS7 0.74.0 or later, where its steps are the functions
+`check_record()`, `calibrate_site()`, `diagnose_site()` and `input_uncertainty()`. Set up a folder for the site, or a practice one with made-up
 data that is ready to run, then run the starter from this repository:
 
 ```r
@@ -309,8 +310,8 @@ source("jobs/single_site/calibrate_site.R")
 ```
 
 The first run checks the data and stops; set `settings$stop_after_checks <- FALSE` and run it
-again to calibrate. `summary.md` and `how_to_read_the_plots.md` in the output folder explain
-the results. Calibration leaves out flow known to be wrong (`mask_periods`, `mask_quality`,
+again to calibrate. The modules `3_checks` to `6_uncertainty`, beside `site.yml`, each hold a
+`report.html` and `summary.md` that explain the results, every plot with a note under it. Calibration leaves out flow known to be wrong (`mask_periods`, `mask_quality`,
 and the rain comparison's missed events and off-curve flow), never a flow for being high; with
 `forecast_use: hydrodynamic_own` it also forgives peak errors within half the rating's band
 (`peak_tolerance`). Both are recorded with every run. With `choices: auto` the run takes
