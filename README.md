@@ -332,7 +332,7 @@ catchment area, the time step, the flow and evaporation files and the catchment'
 and run the script from that folder (`read_rain_settings("rain.yml")` first shows the
 settings, checked, and lets you change them in R). The first run searches the
 Hydrology API, with reach.io, for the 15-minute rain gauges around the catchment's centroid,
-lists them in `nearby_gauges.csv` with a map, and stops. Put the WISKI IDs chosen in
+lists them in `1_rain/tables/nearby_gauges.csv` with a map, and stops. Put the WISKI IDs chosen in
 `gauge_ids` and run again: it downloads them, one request at a time, and `report.html` (every
 plot, explained, with the tables) and `summary.md` in its output folder give the ranking and
 the warnings. Without Thiessen weights it works them out from the gauges' positions and the
@@ -343,19 +343,22 @@ H19 files it checks their layouts and sets the radar over each gauge against the
 takes hours over the network. H19 is restricted: run it with the output folder on restricted
 storage. It checks each gauge's clock against the radar over it, or against the other gauges,
 for a logger on local time or stamping the step's end. It ends by writing
-`calibration_inputs.yml`: name its output folder in a site's `site.yml` (`rain_comparison:`)
-and `calibrate_site.R` takes the recommended rain, its rain error and the warnings from there.
+`handoff.yml` in the catchment's `1_rain` folder (`calibration_inputs.yml` before pdmS7
+0.72.0). A `site.yml` beside `1_rain` with no rain of its own, or one naming the folder
+(`rain_comparison:`), takes the recommended rain, its rain error and the warnings from there.
 It tests h19_season's monthly radar factors on years they were not fitted to. Its
 `summary.md` is the short form of `report.html`, drawn from the same blocks, and
-`rain_settings_used.yml` records the settings as used. Each recommended average is rebuilt
+`settings_used.yml` records the settings as used. Since pdmS7 0.72.0 the output folder
+follows the catchment layout: `tables/`, `plots/`, `series/` for the averages, `cache/`, and
+`index.md` beside it saying what has run. Each recommended average is rebuilt
 without each gauge in turn (`drop_one_gauge`), to show a gauge that harms it. Where the
 balance fails, it gives the catchment area that would close the gap, to show a boundary drawn
 wrong or groundwater crossing it. It counts the flow file's quality codes by flow band and
 water year, to show flags gathered at the peaks. Given a temperature file
 (`temperature_file`), it sets the PET against Oudin's estimate from the temperature, to show
 a PET too high, too low or with the wrong seasons. The script is a thin wrapper round
-pdmS7's `compare_rain(settings)`, which can also be called on its own; it needs pdmS7 0.69.0
-or later, and sf;
+pdmS7's `compare_rain(settings)`, which can also be called on its own; it needs pdmS7 0.72.0
+or later for this layout (0.69.0 for the old), and sf;
 reach.rate to check the flow record from stage.
 
 `jobs/single_site/check_h19.R`, a copy of pdmS7's `inst/scripts/check_h19.R`, looks at H19 on

@@ -108,11 +108,12 @@ steward: Not recorded
 # reviewed, a choice overridden, and the site run again.
 choices: manual
 
-# The output folder of compare_rain.R, which writes calibration_inputs.yml there. Given it,
-# the rain comes from the comparison: the series it recommends, the first to calibrate on,
-# with its rain error and its warnings, which the run repeats at its start. Delete the
-# rain: line under data: then, as the rain is given one way or the other, not both.
-rain_comparison: null            # e.g. ../rain_comparison
+# The output folder of compare_rain(), which writes handoff.yml there. Given it, the rain
+# comes from the comparison: the series it recommends, the first to calibrate on, with its
+# rain error and its warnings, which the run repeats at its start. Delete the rain: line
+# under data: then, as the rain is given one way or the other, not both. Left null, with no
+# rain: line, the rain comes from 1_rain beside this file, as in a folder new_catchment() made.
+rain_comparison: null            # e.g. ../Other_River/1_rain
 
 # How the forecasts will be used. It is recorded now, and will set how calibration treats the
 # floods' peaks, where a rating is least sure.
