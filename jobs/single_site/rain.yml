@@ -147,40 +147,11 @@ radar:
 other_rain:
   other_rain_files: {}
 
-# Where the balance fails: the rating's part of a water balance that does not close. With
-# 15-minute stage at the flow station, the reach.rate package reads the applied rating back
-# from the stage and flow and checks it (revisions, flow off the curve, flow above the top of
-# the rating and above bankfull, the flow a stage error makes, stage rising in dry weather).
-# With the gaugings and the operational ratings export too, the rating in force is tested
-# against the gaugings. Each input left null leaves its check out, and the report says so.
-# The gaugings and the ratings are file names in data_folder here; set them to data frames
-# in R instead, after reading this file, if you have them in R already.
-rating:
-  stage_file: null          # stage, m, in data_folder: time and value (and quality)
-  flow_station_wiski: null  # the flow station's WISKI ID: stage downloaded if no file
-  top_stage_m: null         # the rating's top: null takes the highest gauging, if given
-  bankfull_stage_m: null    # the stage above which water may bypass the section
-  stage_uncertainty_m: 0.005  # a systematic stage error to test, m
-  gaugings_file: null       # the station's gaugings
-  gauging_station_id: null  # the station's id in the gaugings file, if it holds others
-  ratings_file: null        # the operational ratings export
-  rating_station_id: null   # the station's id in the ratings export (its FFFSLocID)
-  dry_hours: 48             # a step is dry after this many hours of little rain...
-  dry_rain_mm: 0.5          # ...no more than this, on the rain series recommended first
-
-# A candidate rating fitted from the gaugings, for the hydrometry team to review (never to use
-# in place of the operational one without them). auto fits one when the report says the
-# gaugings call for it; always fits one whenever there are gaugings; never does not.
-# The candidate's band covers the gaugings' sampling and, with gauging_uncertainty, gauging
-# error shared between gaugings (a meter or method reading high or low for all of them), as
-# reach.rate::rating_uncertainty() reports it. null leaves the shared error not assessed: the
-# scripts never assume one. Random error in each gauging is already in the sampling: give
-# only the shared part.
-rating_candidate:
-  candidate_rating: auto
-  candidate_boot: 500       # draws for the candidate's band (100 or more); 0 for none
-  gauging_uncertainty: null # the shared gauging error, a fraction, such as 0.03
-  gauging_group: null       # a gaugings column whose values share an error, such as a method
+# Where the balance fails: the rating's part of a water balance that does not close. The
+# rating is reviewed in its own module, review_rating(), from rating.yml beside this file; the
+# balance here reads what it found in 2_rating/handoff.yml. rain.yml still takes the rating's
+# settings (stage_file, gaugings_file, ratings_file and the rest) until pdmS7 0.74.0, and then
+# reviews the rating into 2_rating itself, with a message.
 
 # The events. Their windows come from DMCA-ESR's response time; in a catchment fed by
 # groundwater that can run to days, and windows that long count later rain against each event.
