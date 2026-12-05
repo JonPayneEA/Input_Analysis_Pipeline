@@ -9,7 +9,9 @@
 # Author:       pdmS7 contributors
 # Created:      2026-11-24
 # Tier:         1
-# Modified:     2026-11-30 - the comparison is compare_rain(settings); this script calls it
+# Modified:     2026-12-05 - output to the catchment's 1_rain: tables/, plots/, series/, cache/,
+#               handoff.yml (was calibration_inputs.yml), settings_used.yml, and index.md
+#               2026-11-30 - the comparison is compare_rain(settings); this script calls it
 #               2026-11-30 - the data in moved into the package (R/rain_*.R), unchanged
 #               2026-11-30 - the analysis moved into the package (R/rain_*.R), unchanged
 #               2026-11-29 - the PET checked against Oudin's estimate from the temperature
@@ -49,31 +51,36 @@
 #               column; the rain gauges found and downloaded from the EA Hydrology API with
 #               reach.io, or CSV files of your own; optionally Thiessen weights and other
 #               catchment series
-# Outputs:      A folder: summary.md, rain_ranking.csv, weights_and_error.csv, plots each with a
-#               note on how to read it, and catchment_rain/ with each average built, as CSV
-#               ready for calibrate_site.R
-# Dependencies: pdmS7 (0.63.0 or later); sf for a shapefile and the search; reach.io
+# Outputs:      The catchment's 1_rain folder: report.html, summary.md, handoff.yml for
+#               calibrate_site.R, settings_used.yml, tables/, plots/ each with a note on how to
+#               read it in the report, series/ with each average built, and cache/; and the
+#               catchment's index.md
+# Dependencies: pdmS7 (0.69.0 or later; 0.72.0 for 1_rain); sf for a shapefile and the
+#               search; reach.io
 #               to find and download the gauges; arrow (or nanoparquet) for the processed
 #               H19 extracts, ncdf4 for the daily H19 files; reach.rate to check the flow
 #               record from stage, gaugings and ratings
 # ============================================================ #
 #
 # How to use it
-#   1. Copy the settings template beside your data, and fill it in:
-#        file.copy(system.file("examples", "rain.yml", package = "pdmS7"), "rain.yml")
-#        file.edit("rain.yml")
+#   1. Set up the catchment's folder, and fill in its rain.yml:
+#        new_catchment("My_River")
+#        file.edit("My_River/rain.yml")
 #      Section 1 holds what every run needs: the catchment area, the time step, the flow and
 #      evaporation files, and the catchment boundary (a shapefile is fine).
-#   2. Run the script, from the folder rain.yml is in:
+#   2. Run the script, from the catchment's folder (setwd("My_River")):
 #        source(system.file("scripts", "compare_rain.R", package = "pdmS7"))
+#      or, the same in one call, compare_rain("My_River").
 #      or read the settings first, to look at them or change them in R:
 #        rain_settings <- read_rain_settings("rain.yml")
 #      The first run searches the EA Hydrology API for 15-minute rain gauges around the
-#      catchment, lists them in nearby_gauges.csv with a map, nearby_gauges.png, and stops.
+#      catchment, lists them in 1_rain/tables/nearby_gauges.csv with a map,
+#      1_rain/plots/nearby_gauges.png, and stops.
 #   3. Choose the gauges from the list, put their WISKI IDs in gauge_ids in rain.yml, and run
 #      again. Their rain is downloaded and the comparison runs. It takes a minute or two after
 #      the download.
-#   4. Read summary.md in the output folder.
+#   4. Read 1_rain/report.html (or summary.md). index.md in the catchment's folder says what
+#      has been run.
 #   With gauge files of your own instead, set gauge_source to files and fill in the gauges
 #   list.
 

@@ -1,9 +1,8 @@
 # The settings for compare_rain.R, which builds catchment rainfall several ways and finds which
-# best explains a river's flow. Copy this file beside your data, fill in section 1, and run:
+# best explains a river's flow. new_catchment("My_River") puts it in a catchment's folder;
+# fill in section 1 and run:
 #
-#   file.copy(system.file("examples", "rain.yml", package = "pdmS7"), "rain.yml")
-#   rain_settings <- read_rain_settings("rain.yml")
-#   source(system.file("scripts", "compare_rain.R", package = "pdmS7"))
+#   compare_rain("My_River")      # or source(system.file("scripts", "compare_rain.R", ...))
 #
 # Each key is the name of the setting in the script, so the report's advice ("put the WISKI
 # IDs in gauge_ids") points at the key to change. The groups are for reading only: a key may
@@ -30,7 +29,7 @@ catchment:
 
 files:
   data_folder: data         # where the files are
-  output_folder: rain_comparison
+  output_folder: 1_rain     # the catchment's rain module: tables/, plots/, series/, report
   flow_file: flow.csv       # river flow, m3/s
   pet_file: pet.csv         # potential evaporation, mm per step
   # Air temperature, deg C at any step (optional): the PET is then checked against Oudin's
